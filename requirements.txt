@@ -1,0 +1,8 @@
+# Versions to be pinned once the environment is final (pip freeze).
+requests
+pandas
+python-dotenv
+duckdb
+dash
+plotly
+pytest
