@@ -1,12 +1,10 @@
-"""Extract: WFP food prices for Lebanon (CSV on HDX). Monthly; incremental with a saved watermark and an overlap window (recent months get revised).
+"""Extract WFP food prices for Lebanon.
 
-Raw responses are saved untouched in data/raw/wfp/ and logged in the manifest.
+File (CSV) located through the HDX CKAN API (package_show, dataset id
+wfp-food-prices-for-lebanon), never a hard-coded URL.
+Incremental: watermark on month + 3-month overlap (recent months get revised).
 """
 
-
 def extract(full: bool = False) -> int:
-    """Pull the source and return the number of records saved.
-
-    TODO: implement (see scripts/proof_of_sources.py for the working proof of access).
-    """
+    """TODO"""
     raise NotImplementedError

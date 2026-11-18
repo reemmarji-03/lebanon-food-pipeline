@@ -1,0 +1,11 @@
+-- DuckDB warehouse schema .
+-- Tables, with grain:
+--   fact_price               one observed price per commodity, market and month
+--   fact_food_insecurity     one row per IPC area, period start, type and phase
+--   dim_date                 one month (date_key = YYYYMM)
+--   dim_commodity            one standard commodity
+--   dim_geography            one market, district or national row
+--   dim_ipc_analysis         one IPC analysis period
+--   ind_year                 one year (CPI index, official FX), side table
+--   mart_affordability_vs_ipc  one district per IPC analysis
+--   quarantine, run_log

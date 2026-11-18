@@ -1,56 +1,109 @@
-# Lebanese Food Price Pipeline: WFP vs. World Bank Real Time Prices
+# Lebanese Food Price Pipeline
 
-DSC 620 – Data Engineering course project (pair): **Reem Marji** and **Karim Hallal**.
+DSC 620 Data Engineering, Lebanese American University · Pair project by **Reem Marji** and **Karim Hallal**
+
+A data pipeline that follows Lebanese food prices since 2019 through to acute food insecurity:
+it extracts four public sources, keeps the raw data untouched, stages, tests and models it in
+DuckDB, and answers the question in a Dash dashboard. One command runs everything.
+
+> **Status:** scaffolding. The structure follows the project plan; modules are stubs and are
+> implemented on the schedule in the plan.
 
 ## Question
 
-How have basic-food prices across Lebanese markets moved since 2019 relative to inflation and
-the exchange rate, and how closely do WFP's observed prices match the World Bank's modeled
-estimates?
+**Since 2019, how much more does a basic food basket cost in each Lebanese district and
+governorate, in LBP and in USD, and are the districts where food became least affordable the
+ones with the largest share of people in acute food insecurity (IPC Phase 3+)?**
+
+| # | Sub-question | Answer on the dashboard |
+|---|---|---|
+| Q1 | How much did the basket cost rise since Jan 2019, in LBP and USD? | Basket index (Jan 2019 = 100), LBP/USD toggle, headline x-fold rise |
+| Q2 | Did food prices follow the currency or general inflation? | Food index vs market exchange-rate index vs CPI index |
+| Q3 | Which governorates, districts and commodities rose most? | Ranked bars, % change since 2019 in USD |
+| Q4 | Do the districts with the steepest rise have the most people in IPC Phase 3+? | Scatter, one dot per district per IPC analysis, with a governorate map |
+| Q5 | How did the national Phase 3+ share move against the basket cost? | Phase 3+ share over IPC periods (projections dashed) |
+
+**Users:** NGO and WFP analysts sizing cash assistance, targeting teams choosing where to send
+it, programme managers choosing the transfer currency, and journalists and economists explaining
+the crisis. Q4 shows an association, not a cause.
 
 ## Sources
 
-| Source | Type | Access | Update | Terms |
-|---|---|---|---|---|
-| [WFP Food Prices for Lebanon](https://data.humdata.org/dataset/wfp-food-prices-for-lebanon) | File (CSV) | HDX API finds the current file, code downloads it | Monthly | Open licence on HDX (CC BY-IGO, to confirm) |
-| [World Bank Indicators API](https://api.worldbank.org/v2) – `FP.CPI.TOTL.ZG`, `PA.NUS.FCRF` | API (JSON) | REST, paginated | Yearly | CC BY 4.0 |
-| [World Bank Real Time Prices, Lebanon](https://data.humdata.org/dataset/lebanon-real-time-prices) | File (3 CSVs) | HDX API finds the current files | Every 14 days | CC BY |
+| Source | Type and access | Key | Updates | Extraction | Terms |
+|---|---|---|---|---|---|
+| [WFP food prices for Lebanon](https://data.humdata.org/dataset/wfp-food-prices-for-lebanon) | File (CSV) located through the HDX CKAN API | None | Monthly, recent months revised | Incremental: watermark on month + 3-month overlap | HDX open licence |
+| [World Bank Indicators API](https://datahelpdesk.worldbank.org/knowledgebase/articles/889392) `FP.CPI.TOTL.ZG`, `PA.NUS.FCRF` | API (JSON), page / per_page | None | Yearly | Full reload | CC BY 4.0 |
+| [World Bank Real Time Prices, Lebanon](https://data.humdata.org/dataset/lebanon-real-time-prices) (exchange-rate file) | File (CSV) located through the HDX CKAN API | None | Every 14 days | Incremental: watermark on month + overlap | CC BY |
+| [IPC acute food insecurity via HDX HAPI](https://hapi.humdata.org/docs) `/api/v2/food-security-nutrition-poverty/food-security` | API (JSON), limit / offset | `HAPI_APP_IDENTIFIER` in `.env` | A few analyses a year | Incremental: watermark on analysis start + upsert | IPC data via HDX, cited |
 
-## Pipeline
+The official exchange rate stayed near 1,507.5 LBP/USD long after the market rate multiplied,
+so it is shown as context only; every USD price uses the RTP market rate.
+
+## Architecture
+
+ELT in three layers, run end to end by `python run_pipeline.py`:
 
 ```
-sources ──► data/raw/ (untouched + manifest) ──► staging (one table per source)
-        ──► data tests + quarantine ──► DuckDB star schema ──► Dash app
+WFP (CSV) ─┐
+World Bank ┤  extract   ┌──────────────┐ transform ┌─────────┐  test   ┌──────────────┐  load  ┌───────────┐
+RTP FX ────┼──────────► │  data/raw/   │ ────────► │ staging │ ──────► │  quarantine  │ ─────► │  DuckDB   │ ──► Dash
+HAPI IPC ──┘            │ + manifest   │           │ stg_*   │         │  + run_log   │        │ warehouse │
+                        └──────────────┘           └─────────┘         └──────────────┘        └───────────┘
 ```
 
-- **Warehouse:** `fact_price` (grain: one price per commodity, market, month and source) with
-  `dim_date`, `dim_commodity`, `dim_market`, `dim_source`; yearly indicators joined by year.
-- **Extensions:** scheduled runs with a run-log table, and CI (GitHub Actions).
+1. **Extract → raw.** Each response is saved exactly as received to `data/raw/<source>/<date>/`
+   with a manifest line (source, URL, time, record count, SHA-256).
+2. **Transform → staging.** One staging table per source; seeds map commodities, markets and
+   IPC areas to shared keys (district P-codes).
+3. **Test.** Data tests T1–T15 run on every run with a severity (stop / quarantine / warn);
+   rows in = rows loaded + rows quarantined.
+4. **Load → warehouse.** `fact_price` (one observed price per commodity, market and month) and
+   `fact_food_insecurity` (one row per IPC area, period, type and phase), sharing `dim_date` and
+   `dim_geography`, plus `dim_commodity`, `dim_ipc_analysis`, `ind_year` and
+   `mart_affordability_vs_ipc`. Loading is idempotent; watermarks are saved only after a
+   successful load.
+5. **Serve.** The Dash app reads only the warehouse.
 
-## How to run
-
-> Work in progress — the full pipeline is not implemented yet.
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env            # set CONTACT_EMAIL (used in the User-Agent)
-python scripts/proof_of_sources.py   # proposal proof: pulls >= 50 records per source
-python run_pipeline.py               # extract → transform → test → load (in progress)
-python dashboard/app.py              # Dash app (in progress)
-pytest
-```
+**Extensions:** daily scheduled runs (GitHub Actions) with a run log, continuous integration,
+and MongoDB for the raw HAPI pages (bonus).
 
 ## Repository layout
 
 ```
 run_pipeline.py        one command: extract, transform, test, load
-src/extract/           one module per source (wfp, worldbank, rtp)
-src/transform/         staging tables, mapping table, joins
-src/quality/           data tests and quarantine
-src/load/              star schema and idempotent loading
+config/basket.yml      basket items, thresholds, overlap windows
+src/extract/           common.py, wfp.py, worldbank.py, rtp_fx.py, hapi_ipc.py, watermark.py
+src/transform/         stg_wfp.py, stg_worldbank.py, stg_rtp_fx.py, stg_ipc.py, rules.py, marts.py
+src/quality/           tests.py (data tests T1–T15), quarantine.py
+src/load/              schema.sql, load.py
+src/nosql/             mongo_ipc.py (bonus)
+seeds/                 map_commodity.csv, map_market.csv, map_ipc_area.csv, crisis_events.csv, units.csv
 dashboard/app.py       Dash application
-tests/                 unit tests (pytest)
-scripts/               one-off scripts (proposal proof of access)
-docs/                  proposal, project plan, diagrams, report, slides
+tests/                 pytest unit tests and small fixtures
+scripts/               proof_of_sources.py (proposal: proof of access)
+docs/                  plan, profiling notes, diagrams, report, slides
+.github/workflows/     ci.yml, daily.yml
 ```
+
+## How to run
+
+Requires Python 3.11+.
+
+```bash
+git clone https://github.com/reemmarji-03/lebanon-food-pipeline.git
+cd lebanon-food-pipeline
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env                                     # fill in CONTACT_EMAIL and HAPI_APP_IDENTIFIER
+
+python run_pipeline.py            # incremental run (stages being implemented)
+python run_pipeline.py --full     # full extraction
+python dashboard/app.py           # dashboard (being implemented)
+pytest                            # unit tests
+```
+
+`HAPI_APP_IDENTIFIER` is a free identifier generated once from your app name and email through
+the HAPI `encode_app_identifier` endpoint (see the [HAPI docs](https://hapi.humdata.org/docs)).
+Never commit `.env`, `data/`, `*.duckdb` or `logs/`.
+
+

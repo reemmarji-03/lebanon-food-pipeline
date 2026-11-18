@@ -1,7 +1,7 @@
 # secrets
 .env
 
-# data (raw files and the warehouse are rebuilt by the pipeline)
+# data, warehouse and logs are rebuilt by the pipeline
 data/
 proof/
 *.duckdb

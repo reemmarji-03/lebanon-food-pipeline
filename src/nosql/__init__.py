@@ -1,0 +1,2 @@
+"""Optional bonus extension: MongoDB.
+"""
