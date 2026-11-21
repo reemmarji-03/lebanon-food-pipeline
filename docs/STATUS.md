@@ -3,13 +3,13 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Nov 20, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Nov 21, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
 
 ## Milestones
 
 | Milestone | Target | State |
 | --- | --- | --- |
-| 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | In progress (HTTP client done) |
+| 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | In progress (HTTP client and WFP extractor done) |
 | 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | Not started |
 | 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Not started |
 
@@ -22,17 +22,25 @@ then tells the other person it is their turn.
 | Plan, concepts guide, agent instructions, this status file | Karim | `docs/plan`, PR #1 |
 | Missing `src/quality/tests.py` stub so the smoke test passes | Karim | `fix/smoke-test`, PR #2 |
 | HTTP client and raw writer (`src/extract/common.py`) with 8 unit tests | Karim | `feat/extract-common` |
+| WFP extractor (`src/extract/wfp.py`): prices and markets CSVs, skip if unchanged on HDX, 6 unit tests | Karim | `feat/extract-wfp` |
 
 ## Ready next (dependencies already met)
 
 Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
-1. `src/extract/wfp.py`: WFP extractor (uses `common.hdx_resources` and `common.save_raw`).
-2. `src/extract/worldbank.py`: World Bank API extractor with `page`/`per_page` pagination.
-3. `src/extract/rtp_fx.py`: RTP exchange-rate file extractor.
-4. `src/extract/hapi_ipc.py`: HAPI IPC extractor with `limit`/`offset` pagination.
+1. `src/extract/worldbank.py`: World Bank API extractor with `page`/`per_page` pagination.
+2. `src/extract/rtp_fx.py`: RTP exchange-rate file extractor (same pattern as `wfp.py`).
+3. `src/extract/hapi_ipc.py`: HAPI IPC extractor with `limit`/`offset` pagination.
+4. `docs/profiling/wfp.md`: profile the raw WFP prices and markets files (now available locally).
 5. `src/load/schema.sql`: dimensions, both facts, `quarantine`, `run_log`, with primary keys (plan, section 7).
 6. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
+
+## Running what exists
+
+- `python -m src.extract.wfp` downloads the WFP prices and markets CSVs to `data/raw/wfp/<date>/` and
+  adds two manifest lines. A second run skips both files unless HDX reports a new `last_modified`
+  (kept in `data/state/hdx_last_modified.json`); `--full` forces a download.
+- The month watermark and 3-month overlap are applied when staging loads the file, not at download.
 
 ## How to use `src/extract/common.py`
 
