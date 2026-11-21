@@ -9,7 +9,7 @@ then tells the other person it is their turn.
 
 | Milestone | Target | State |
 | --- | --- | --- |
-| 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | In progress (HTTP client and WFP extractor done) |
+| 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | In progress (WFP, World Bank and RTP extractors done; HAPI left) |
 | 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | Not started |
 | 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Not started |
 
@@ -21,26 +21,32 @@ then tells the other person it is their turn.
 | Proposal proof of access (`scripts/proof_of_sources.py`) | Reem | `main` |
 | Plan, concepts guide, agent instructions, this status file | Karim | `docs/plan`, PR #1 |
 | Missing `src/quality/tests.py` stub so the smoke test passes | Karim | `fix/smoke-test`, PR #2 |
-| HTTP client and raw writer (`src/extract/common.py`) with 8 unit tests | Karim | `feat/extract-common` |
-| WFP extractor (`src/extract/wfp.py`): prices and markets CSVs, skip if unchanged on HDX, 6 unit tests | Karim | `feat/extract-wfp` |
+| HTTP client and raw writer (`src/extract/common.py`) with 8 unit tests | Karim | `feat/extract-common`, PR #3 |
+| WFP extractor (`src/extract/wfp.py`): prices and markets CSVs, skip if unchanged on HDX, 6 unit tests | Karim | `feat/extract-wfp`, PR #4 |
+| Shared HDX download (`common.extract_hdx_files`), World Bank extractor (`page`/`per_page`), RTP exchange-rate extractor, 5 unit tests | Karim | `feat/extract-worldbank-rtp` |
 
 ## Ready next (dependencies already met)
 
 Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
-1. `src/extract/worldbank.py`: World Bank API extractor with `page`/`per_page` pagination.
-2. `src/extract/rtp_fx.py`: RTP exchange-rate file extractor (same pattern as `wfp.py`).
-3. `src/extract/hapi_ipc.py`: HAPI IPC extractor with `limit`/`offset` pagination.
-4. `docs/profiling/wfp.md`: profile the raw WFP prices and markets files (now available locally).
-5. `src/load/schema.sql`: dimensions, both facts, `quarantine`, `run_log`, with primary keys (plan, section 7).
-6. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
+1. `src/extract/hapi_ipc.py`: HAPI IPC extractor with `limit`/`offset` pagination (last extractor for milestone 1).
+2. `docs/profiling/wfp.md` and `docs/profiling/rtp_worldbank.md`: profile the raw files (now available locally).
+3. `run_pipeline.py` extract stage: call the four extractors in order with logging (needs HAPI first).
+4. `src/load/schema.sql`: dimensions, both facts, `quarantine`, `run_log`, with primary keys (plan, section 7).
+5. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
 
 ## Running what exists
 
 - `python -m src.extract.wfp` downloads the WFP prices and markets CSVs to `data/raw/wfp/<date>/` and
   adds two manifest lines. A second run skips both files unless HDX reports a new `last_modified`
   (kept in `data/state/hdx_last_modified.json`); `--full` forces a download.
+- `python -m src.extract.rtp_fx` downloads the RTP "Real Time Currency Prices for Lebanon" CSV to
+  `data/raw/rtp/<date>/` (same skip-if-unchanged rule). Only the currency file of the three RTP files is used.
+- `python -m src.extract.worldbank` fetches `FP.CPI.TOTL.ZG` and `PA.NUS.FCRF` page by page
+  (`per_page=50`, so about 2 pages each) and saves each page as its own raw JSON. Always a full reload.
 - The month watermark and 3-month overlap are applied when staging loads the file, not at download.
+- Shared HDX logic lives in `common.extract_hdx_files(source, dataset_id, files, required=..., full=...)`:
+  select CSVs by name keyword, skip unchanged files, save raw. Reuse it for any other HDX file.
 
 ## How to use `src/extract/common.py`
 
@@ -62,6 +68,11 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 - Live check (Nov 20): `common.hdx_resources('wfp-food-prices-for-lebanon')` works against the real HDX API and
   returns 2 files: "Lebanon - Food Prices" (the prices CSV) and "Lebanon - Markets" (markets with governorate,
   district and coordinates). The WFP extractor should save both; the markets file feeds `seeds/map_market.csv`.
+- First real WFP pull (Nov 21): 40,702 price rows and 27 markets; HDX last updated the prices file on Oct 18, 2026.
+- RTP currency file (checked Nov 21): dataset `lebanon-real-time-prices`, CC BY, every 14 days; 4,928 rows,
+  one per market and month from Jan 2012 to Aug 2026 plus a "Market Average" national row each month; column
+  `exchange_rate_unofficial` (1,507.5 in 2012, about 89,500 in 2026); no HXL row. It also has wage columns
+  (`wage_non_qualified_labour`, `wage_qualified_labour`) worth a look for the optional minimum-wage addition.
 - `.env` needs `CONTACT_EMAIL` and `HAPI_APP_IDENTIFIER`. The identifier is generated once from an app name
   and email through HAPI's `encode_app_identifier` endpoint; every HAPI request is refused without it.
 - HAPI IPC for Lebanon (checked Nov 18): 1,721 rows in two pages of 1,000; district P-codes for the Sep 2022,

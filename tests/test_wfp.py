@@ -45,8 +45,8 @@ def env(tmp_path, monkeypatch):
 
 
 def test_count_records_skips_header_and_hxl_row():
-    assert wfp.count_records(PRICES) == 2
-    assert wfp.count_records(MARKETS) == 1
+    assert common.count_csv_records(PRICES) == 2
+    assert common.count_csv_records(MARKETS) == 1
 
 
 def test_first_run_saves_both_files_with_manifest(env):
