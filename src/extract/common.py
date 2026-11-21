@@ -4,13 +4,16 @@
 - HTTP GET with retries, exponential backoff and HTTP 429 handling
 - Raw writer: saves each response exactly as received to data/raw/<source>/<date>/
 - Manifest line per file: source, URL, retrieved time (UTC), record count, bytes, SHA-256
-- HDX helper: find a dataset's files through the CKAN API (never hard-coded URLs)
+- HDX helpers: find a dataset's files through the CKAN API (never hard-coded URLs) and download
+  the CSVs that changed since the last run (shared by the WFP and RTP extractors)
 """
 
 from __future__ import annotations
 
 import csv
 import hashlib
+import io
+import json
 import logging
 import os
 import time
@@ -132,3 +135,74 @@ def hdx_resources(dataset_id: str) -> list[dict]:
     """List a dataset's files through the HDX CKAN API (package_show)."""
     response = get(f"{HDX_API}/package_show", params={"id": dataset_id})
     return response.json()["result"]["resources"]
+
+
+def count_csv_records(content: bytes) -> int:
+    """Data rows in a CSV: excludes the header and, for HDX files, the HXL tag row (#date, #adm1+name ...)."""
+    reader = csv.reader(io.StringIO(content.decode("utf-8-sig")))
+    next(reader, None)  # header
+    return sum(1 for row in reader if row and not row[0].startswith("#"))
+
+
+def _hdx_state_path() -> Path:
+    return DATA / "state" / "hdx_last_modified.json"
+
+
+def _read_hdx_state() -> dict:
+    path = _hdx_state_path()
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _write_hdx_state(state: dict) -> None:
+    path = _hdx_state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def select_hdx_csvs(resources: list[dict], files: dict[str, str]) -> dict[str, dict]:
+    """Pick CSV resources whose name contains a keyword; `files` maps keyword -> raw file name.
+
+    Quick-check copies ("quick" in the name, "_qc" in the URL) are ignored.
+    """
+    chosen = {}
+    for res in resources:
+        name = str(res.get("name", "")).lower()
+        url = str(res.get("download_url") or res.get("url") or "").lower()
+        if str(res.get("format", "")).upper() != "CSV" or "quick" in name or "_qc" in url:
+            continue
+        for keyword, filename in files.items():
+            if keyword in name and filename not in chosen:
+                chosen[filename] = res
+    return chosen
+
+
+def extract_hdx_files(source: str, dataset_id: str, files: dict[str, str], *,
+                      required: tuple[str, ...] = (), full: bool = False) -> int:
+    """Download an HDX dataset's CSVs that changed since the last run (all of them with full=True).
+
+    A file is downloaded again only when HDX reports a new `last_modified` for it; the last value seen
+    is kept in data/state/hdx_last_modified.json. Each download is saved untouched with save_raw().
+    Returns the number of records saved in this run (0 when nothing changed).
+    """
+    chosen = select_hdx_csvs(hdx_resources(dataset_id), files)
+    missing = [f for f in required if f not in chosen]
+    if missing:
+        raise RuntimeError(f"{', '.join(missing)} not found in HDX dataset {dataset_id}")
+
+    state = _read_hdx_state()
+    saved = 0
+    for filename, res in chosen.items():
+        key = f"{source}/{filename}"
+        modified = res.get("last_modified") or res.get("metadata_modified")
+        if not full and modified and state.get(key) == modified:
+            log.info("%s unchanged on HDX since %s: skipped", filename, modified)
+            continue
+        url = res.get("download_url") or res["url"]
+        content = get(url).content
+        n = count_csv_records(content)
+        save_raw(source, filename, content, url, n)
+        state[key] = modified
+        saved += n
+        log.info("%s: %d records", filename, n)
+    _write_hdx_state(state)
+    return saved
