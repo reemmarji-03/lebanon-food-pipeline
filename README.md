@@ -87,7 +87,7 @@ docs/                  plan, profiling notes, diagrams, report, slides
 
 ## How to run
 
-Requires Python 3.11+.
+Requires Python 3.11–3.13 (the pinned pandas and DuckDB versions have no builds for 3.14 yet).
 
 ```bash
 git clone https://github.com/reemmarji-03/lebanon-food-pipeline.git
@@ -105,5 +105,29 @@ pytest                            # unit tests
 `HAPI_APP_IDENTIFIER` is a free identifier generated once from your app name and email through
 the HAPI `encode_app_identifier` endpoint (see the [HAPI docs](https://hapi.humdata.org/docs)).
 Never commit `.env`, `data/`, `*.duckdb` or `logs/`.
+
+### Incremental and full runs
+
+By default `python run_pipeline.py` is **incremental**: it fetches only what changed since the last
+run. `--full` ignores that state and fetches everything again.
+
+| Source | Incremental run (default) | `--full` |
+| --- | --- | --- |
+| WFP prices and markets, RTP exchange rate | Skips the download when HDX reports the same `last_modified` date as last time (kept in `data/state/hdx_last_modified.json`); the run reports 0 records | Always downloads the files |
+| HAPI IPC | Asks only for analyses starting on or after the saved watermark (`data/state/watermarks.json`); everything if none is saved yet | Fetches every analysis |
+| World Bank | Always a full reload (two small indicators) | Same |
+
+A run that reports **0 records for WFP or RTP is normal**: the source has not been updated since the
+last download, and the earlier raw files in `data/raw/` are still used. Each download is saved as a new
+file and nothing is overwritten.
+
+Use `--full` for the first run on a new machine, after deleting or losing files in `data/raw/`, when a
+source may have changed without HDX updating its date, or to rebuild everything from scratch before a
+demo. Deleting raw files alone does not trigger a new download, because the skip decision reads the state
+files, not `data/raw/`.
+
+Every run logs to the console and to `logs/pipeline_<UTC time>.log`, ending with a per-source summary.
+If a source fails, the others still run, but the pipeline exits with status 1 and stops before the
+later stages.
 
 
