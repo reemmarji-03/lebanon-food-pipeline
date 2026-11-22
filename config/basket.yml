@@ -1,0 +1,37 @@
+# Food basket and related settings (plan D2, BR4). Read by src/transform/rules.py.
+#
+# WFP changed its item list: the older staples stop in Dec 2022 and the newer ones start in Mar 2021
+# (docs/profiling/wfp.md, "Commodity coverage by year"). So the basket index is chain-linked:
+#   - from the base month to the link month, the old basket (base month = 100)
+#   - after the link month, the new basket, continued from the old basket's level at the link month
+# The link month is the overlap month where both baskets cover the most districts (Oct 2022: 25 and 26 of 26).
+#
+# Keys are commodity slugs; seeds/map_commodity.csv maps WFP commodity names to them.
+
+base_month: "2019-01"
+link_month: "2022-10"
+
+# A district-month counts only if at least this share of the basket's items has a price (BR4).
+min_item_share: 0.7
+
+baskets:
+  old:                     # Jan 2019 -> Oct 2022
+    - lentils_red          # Lentils (red), KG
+    - sunflower_oil        # Oil (sunflower), 5 L
+    - eggs                 # Eggs, 30 pcs
+    - cheese_picon         # Cheese (picon), 160 G
+    - beef_canned          # Meat (beef, canned), 200 G
+  new:                     # Oct 2022 -> latest
+    - bread_pita           # Bread (pita), 800 G
+    - rice                 # Rice (imported, Egyptian), 900 G
+    - sugar                # Sugar (white), 5 KG
+    - sunflower_oil
+    - eggs
+    - chickpeas            # Chickpeas, 900 G
+    - bulgur               # Bulgur (brown), 900 G
+    - beans_white          # Beans (white), 900 G
+
+# Incremental loading: WFP and RTP re-read this many months before their watermark (D15, concepts section 4).
+overlap_months:
+  wfp: 3
+  rtp_fx: 3

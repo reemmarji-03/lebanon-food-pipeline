@@ -29,36 +29,35 @@ then tells the other person it is their turn.
 | README: incremental vs `--full` runs explained per source; Python 3.11–3.13 | Reem | `docs/readme-run-modes`, PR #8 |
 | Warehouse schema (`src/load/schema.sql`: 5 dimensions, 2 facts, mart, `quarantine`, `run_log` with primary keys and CHECKs), `load.connect` / `load.apply_schema`, 10 unit tests | Reem | `feat/load-schema`, PR #9 |
 | Profiling script (`scripts/profile_sources.py`) and the three profiles in `docs/profiling/` (wfp, rtp_worldbank, ipc) | Karim | `docs/profile-sources` |
+| Basket decision (chain-linked, D2/BR4) and `config/basket.yml` | Karim | `docs/profile-sources` |
 
 ## Ready next (dependencies already met)
 
 Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
-1. **Decide the basket index (open decision, see below) with both of us.** It changes D2 and BR4 and blocks BR4 only;
-   the seeds and staging can start before it is settled.
-2. `seeds/units.csv`, `seeds/map_commodity.csv`, `config/basket.yml`: one unit per commodity (18 units, listed in
-   `docs/profiling/wfp.md`); commodity slugs must match the `commodity_key` format in the schema notes below.
-3. `seeds/map_market.csv` (27 WFP `market_id` -> district P-code), `seeds/map_ipc_area.csv` (merged IPC areas ->
+1. `seeds/units.csv` and `seeds/map_commodity.csv`: one unit per commodity (18 units, listed in
+   `docs/profiling/wfp.md`); commodity slugs must match `config/basket.yml` and the `commodity_key` format in
+   the schema notes below.
+2. `seeds/map_market.csv` (27 WFP `market_id` -> district P-code), `seeds/map_ipc_area.csv` (merged IPC areas ->
    governorate, or quarantine), `seeds/crisis_events.csv`. Both P-code lists are in the profiles.
-4. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
-5. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-6. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+3. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
+4. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+5. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
 
-## Open decision: the basket index (D2, BR4)
+## Decision: the basket index is chain-linked (D2, BR4, decided Nov 22)
 
-Profiling (`docs/profiling/wfp.md`, "Commodity coverage by year") shows WFP changed its item list: the older
-staples (red and green lentils, chicken, canned beef, cheese, tuna) stop in Dec 2022, and the newer ones (bread,
-wheat flour, rice, sugar, beans, chickpeas, pasta...) start in Mar 2021. Only eggs, sunflower oil and cabbage
-run the whole period, so a single fixed basket with Jan 2019 = 100 cannot be built.
+Profiling (`docs/profiling/wfp.md`, "Commodity coverage by year") showed WFP changed its item list: the older
+staples stop in Dec 2022 and the newer ones start in Mar 2021; only eggs, sunflower oil and cabbage run the whole
+period, so a single fixed basket with Jan 2019 = 100 cannot be built. Chosen: a chain-linked index, as official
+price indices do when a basket changes. Settings in `config/basket.yml`:
 
-- **Proposed (Karim): chain-linked index.** Jan 2019 = 100 on the old basket; at a link month inside the overlap
-  (Mar 2021 - Dec 2022) switch to the new basket and continue from the old basket's level. This is how official
-  price indices handle a basket change, and it keeps "since 2019". The link month and both item lists go in
-  `config/basket.yml`.
-- Rejected: only the 3 continuous items (too thin to be a basket); baseline Mar 2021 (loses the 2019-2021 collapse,
-  when the market rate went from about 1,500 to 9,000 LBP per USD).
-
-Record the agreed choice here and in `docs/plan.md` (D2, BR4) before writing BR4.
+- Old basket, Jan 2019 = 100 up to Oct 2022: red lentils, sunflower oil, eggs, picon cheese, canned beef
+  (best Jan 2019 coverage: 22 districts with at least 70 % of the items; all run to Dec 2022).
+- New basket after Oct 2022: pita bread, rice, sugar, sunflower oil, eggs, chickpeas, bulgur, white beans
+  (all unbroken Mar 2021 to Aug 2026).
+- Link month Oct 2022: the overlap month where both baskets cover the most districts (25 and 26 of 26).
+- Rejected: only the 3 continuous items (too thin); baseline Mar 2021 (loses the 2019-2021 collapse).
+- The report should state the link and that the index measures the same type of basket, not identical items.
 
 ## Running what exists
 
