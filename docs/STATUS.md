@@ -10,7 +10,7 @@ then tells the other person it is their turn.
 | Milestone | Target | State |
 | --- | --- | --- |
 | 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | Done: `python run_pipeline.py` runs all four extractors and logs to `logs/` |
-| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | Not started |
+| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema done) |
 | 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Not started |
 
 ## Done
@@ -26,17 +26,17 @@ then tells the other person it is their turn.
 | Shared HDX download (`common.extract_hdx_files`), World Bank extractor (`page`/`per_page`), RTP exchange-rate extractor, 5 unit tests | Karim | `feat/extract-worldbank-rtp`, PR #5 |
 | HAPI IPC extractor (`src/extract/hapi_ipc.py`): `limit`/`offset` pagination, optional `start_date`, key redacted from the manifest, 7 unit tests | Reem | `feat/extract-hapi`, PR #6 |
 | Pipeline extract stage (`run_pipeline.py`) and watermark store (`src/extract/watermark.py` read/save), 6 unit tests | Reem | `feat/pipeline-extract`, PR #7 |
-| README: incremental vs `--full` runs explained per source; Python 3.11–3.13 | Reem | `docs/readme-run-modes` |
+| README: incremental vs `--full` runs explained per source; Python 3.11–3.13 | Reem | `docs/readme-run-modes`, PR #8 |
+| Warehouse schema (`src/load/schema.sql`: 5 dimensions, 2 facts, mart, `quarantine`, `run_log` with primary keys and CHECKs), `load.connect` / `load.apply_schema`, 10 unit tests | Reem | `feat/load-schema` |
 
 ## Ready next (dependencies already met)
 
 Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
 1. `docs/profiling/wfp.md`, `docs/profiling/ipc.md` and `docs/profiling/rtp_worldbank.md`: profile the raw files (all four sources now available locally). Unblocks the seeds, then staging.
-2. `src/load/schema.sql`: dimensions, both facts, `quarantine`, `run_log`, with primary keys (plan, section 7).
-3. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
-4. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-5. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+2. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
+3. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+4. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
 
 ## Running what exists
 
@@ -58,6 +58,32 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 - The month watermark and 3-month overlap are applied when staging loads the file, not at download.
 - Shared HDX logic lives in `common.extract_hdx_files(source, dataset_id, files, required=..., full=...)`:
   select CSVs by name keyword, skip unchanged files, save raw. Reuse it for any other HDX file.
+
+- `python -m src.load.load` creates `data/warehouse.duckdb` with every table from `src/load/schema.sql` and
+  prints row counts (all 0 until loading exists). Safe to re-run: only `CREATE TABLE IF NOT EXISTS`.
+
+## Warehouse schema decisions (for whoever writes staging and loading)
+
+- **Deterministic natural keys, no auto-numbers**, so a rebuilt dimension gives every row the same key:
+  `date_key` = YYYYMM integer; `commodity_key` = standard slug from `seeds/map_commodity.csv` (`wheat_flour`);
+  `geo_key` = `LBN` (national), governorate P-code (`LB1`), district P-code (`LB11`) or `M<market_id>` for a
+  WFP market (`M1684`); `analysis_key` = `<period_start>|<ipc_type>` (`2023-10-01|current`). The seeds
+  should produce exactly these keys.
+- `dim_geography.level` has four values: market, district, governorate (for merged IPC areas, D12), national.
+- **No FOREIGN KEY constraints**: DuckDB will not replace a table another table references, which would block
+  `CREATE OR REPLACE` on dimensions. Relationships are checked by T5 and T15 (severity stop) instead.
+- `fact_food_insecurity` primary key is (analysis_key, geo_key, ipc_phase), which is D15's
+  (area, period start, type, phase) because analysis_key carries period start and type.
+- `quarantine` primary key is (source, natural_key, test_id), written with `INSERT OR REPLACE`, so a re-run that
+  finds the same bad row does not add a copy. `run_log` is the only table meant to grow every run, so the
+  idempotency test should compare every table except `run_log`.
+- CHECK constraints are a last safety net (prices > 0, IPC phase and type values, fractions in 0–1). Bad rows
+  must be quarantined by the data tests **before** loading; if a CHECK fires, the load fails loudly.
+- Dimension rebuild: `CREATE OR REPLACE TABLE ... AS SELECT` would drop the primary key, so either re-run the
+  table's DDL from `schema.sql` with `CREATE OR REPLACE TABLE` and insert, or `DELETE` + `INSERT` in one
+  transaction. Decide in `feat/load-dims`.
+- Observed IPC values (Nov 22): `ipc_type` only `current` and `first projection` so far (`second projection` is
+  allowed); phases `1`–`5`, `3+`, `all`; `admin_level` 2 (district) or 0 (national).
 
 ## How to use `src/extract/common.py`
 
