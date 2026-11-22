@@ -36,7 +36,7 @@ What profiling already showed:
 
 - **WFP:** 40,702 rows (Aug 2012 – Aug 2026); mixed units (KG, 900 G, 5 L, 30 pcs); `priceflag` (actual / aggregate / forecast) and `pricetype` (retail / wholesale) need rules; a second header row of HXL tags (`#date`) must be dropped; WFP's own unofficial exchange-rate rows start only in May 2020.
 - **Exchange rate trap:** the official rate stayed near 1,507.5 LBP per USD long after the market rate multiplied, so the official rate is used as context only, never for conversion.
-- **IPC (HAPI, 1,721 rows):** all 26 districts have P-codes in the current analyses of Sep 2022, May 2023, Oct 2023 and Oct 2024 (17 in Apr 2025); later analyses merge districts into areas with the placeholder code `LBN-XXX-XXX`, one of which (Rachaya & Hasbaya) spans two governorates; 7 unnamed areas ("Group 1" to "Group 7"); 28 duplicate keys; 4 area-periods whose phase fractions are off by more than 3 %; no population-group field.
+- **IPC (HAPI, 1,721 rows):** all 26 districts have P-codes in the current analyses of Sep 2022, May 2023, Oct 2023 and Oct 2024 (16 in Apr 2025); later analyses merge districts into areas with the placeholder code `LBN-XXX-XXX`, one of which (Rachaya & Hasbaya) spans two governorates; 7 unnamed areas ("Group 1" to "Group 7"); no duplicate keys and no phase-sum errors once areas are keyed on code and name (several merged areas share the placeholder code); no population-group field. Details: `docs/profiling/`.
 
 ## 3. Architecture and repository layout
 
@@ -74,7 +74,7 @@ lebanon-food-pipeline/
 | # | Decision | Choice | Why |
 | --- | --- | --- | --- |
 | D1 | Time window | Extract and load everything (2012+); dashboard defaults to Jan 2019 onward | Pre-2019 gives a calm baseline at no extra cost |
-| D2 | Basket | 8 staples present in most districts: bread (pita), wheat flour, rice, sugar, lentils, sunflower oil, eggs, chicken; final list from profiling coverage | Comparable across districts and years |
+| D2 | Basket | Two baskets chain-linked in Oct 2022 (`config/basket.yml`): old (red lentils, sunflower oil, eggs, picon cheese, canned beef) from Jan 2019, new (pita bread, rice, sugar, sunflower oil, eggs, chickpeas, bulgur, white beans) after | WFP replaced its item list in 2021-2022; only 3 items run the whole period (profiling) |
 | D3 | Geography | Map every WFP market to its district (admin2) P-code in `map_market`; IPC already carries P-codes | One shared geography key for both facts |
 | D4 | Units | Convert to LBP per kg, per litre or per item; unknown units go to quarantine | Prices are only comparable per standard unit |
 | D5 | USD | LBP price ÷ RTP market rate for that month; WFP's `usdprice` kept as a cross-check; official rate never used | The official rate misstates real USD prices |
@@ -99,7 +99,7 @@ Each rule is one function in `src/transform/rules.py` with at least one unit tes
 | BR1 Unit normalisation | `price_std = price / quantity_in_std_unit`, from `seeds/units.csv` (900 G → 0.9 kg, 5 L → 5 L, 30 pcs → 30 items) | All |
 | BR2 USD conversion | `price_usd_std = price_lbp_std / market_rate(month)` from RTP | Q1, Q3 |
 | BR3 Observed price | A WFP row is observed only if `pricetype = Retail` and `priceflag = actual` | All |
-| BR4 Basket index | Per district and month: equal-weight mean of item indices (item price ÷ its Jan 2019 price × 100), only when ≥ 70 % of basket items are present; governorate = mean of its districts | Q1, Q3 |
+| BR4 Basket index (chain-linked) | Per district and month, equal-weight mean of item relatives, counted only when ≥ 70 % of the basket's items are present. Up to Oct 2022: old basket, item price ÷ its Jan 2019 price × 100. After: index(Oct 2022) × mean(item price ÷ its Oct 2022 price) over the new basket. Governorate and national = mean of districts | Q1, Q3 |
 | BR5 Phase 3+ | `phase3plus_share = (pop_phase3 + pop_phase4 + pop_phase5) / pop_analysed`, from counts | Q4, Q5 |
 | BR6 Governorate roll-up | `share_gov = Σ phase3plus_pop / Σ pop_analysed` over the governorate's districts | Q4 map |
 | BR7 Basket at analysis | `basket_index_at_ipc` = mean BR4 index (USD) for the district over the analysis's current period | Q4 |

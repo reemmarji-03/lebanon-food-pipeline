@@ -3,7 +3,7 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Nov 22, 2026 by Reem · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Nov 22, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
 
 ## Milestones
 
@@ -27,16 +27,37 @@ then tells the other person it is their turn.
 | HAPI IPC extractor (`src/extract/hapi_ipc.py`): `limit`/`offset` pagination, optional `start_date`, key redacted from the manifest, 7 unit tests | Reem | `feat/extract-hapi`, PR #6 |
 | Pipeline extract stage (`run_pipeline.py`) and watermark store (`src/extract/watermark.py` read/save), 6 unit tests | Reem | `feat/pipeline-extract`, PR #7 |
 | README: incremental vs `--full` runs explained per source; Python 3.11–3.13 | Reem | `docs/readme-run-modes`, PR #8 |
-| Warehouse schema (`src/load/schema.sql`: 5 dimensions, 2 facts, mart, `quarantine`, `run_log` with primary keys and CHECKs), `load.connect` / `load.apply_schema`, 10 unit tests | Reem | `feat/load-schema` |
+| Warehouse schema (`src/load/schema.sql`: 5 dimensions, 2 facts, mart, `quarantine`, `run_log` with primary keys and CHECKs), `load.connect` / `load.apply_schema`, 10 unit tests | Reem | `feat/load-schema`, PR #9 |
+| Profiling script (`scripts/profile_sources.py`) and the three profiles in `docs/profiling/` (wfp, rtp_worldbank, ipc) | Karim | `docs/profile-sources` |
+| Basket decision (chain-linked, D2/BR4) and `config/basket.yml` | Karim | `docs/profile-sources` |
 
 ## Ready next (dependencies already met)
 
 Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
-1. `docs/profiling/wfp.md`, `docs/profiling/ipc.md` and `docs/profiling/rtp_worldbank.md`: profile the raw files (all four sources now available locally). Unblocks the seeds, then staging.
-2. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
-3. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-4. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+1. `seeds/units.csv` and `seeds/map_commodity.csv`: one unit per commodity (18 units, listed in
+   `docs/profiling/wfp.md`); commodity slugs must match `config/basket.yml` and the `commodity_key` format in
+   the schema notes below.
+2. `seeds/map_market.csv` (27 WFP `market_id` -> district P-code), `seeds/map_ipc_area.csv` (merged IPC areas ->
+   governorate, or quarantine), `seeds/crisis_events.csv`. Both P-code lists are in the profiles.
+3. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
+4. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+5. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+
+## Decision: the basket index is chain-linked (D2, BR4, decided Nov 22)
+
+Profiling (`docs/profiling/wfp.md`, "Commodity coverage by year") showed WFP changed its item list: the older
+staples stop in Dec 2022 and the newer ones start in Mar 2021; only eggs, sunflower oil and cabbage run the whole
+period, so a single fixed basket with Jan 2019 = 100 cannot be built. Chosen: a chain-linked index, as official
+price indices do when a basket changes. Settings in `config/basket.yml`:
+
+- Old basket, Jan 2019 = 100 up to Oct 2022: red lentils, sunflower oil, eggs, picon cheese, canned beef
+  (best Jan 2019 coverage: 22 districts with at least 70 % of the items; all run to Dec 2022).
+- New basket after Oct 2022: pita bread, rice, sugar, sunflower oil, eggs, chickpeas, bulgur, white beans
+  (all unbroken Mar 2021 to Aug 2026).
+- Link month Oct 2022: the overlap month where both baskets cover the most districts (25 and 26 of 26).
+- Rejected: only the 3 continuous items (too thin); baseline Mar 2021 (loses the 2019-2021 collapse).
+- The report should state the link and that the index measures the same type of basket, not identical items.
 
 ## Running what exists
 
@@ -110,6 +131,21 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
   one per market and month from Jan 2012 to Aug 2026 plus a "Market Average" national row each month; column
   `exchange_rate_unofficial` (1,507.5 in 2012, about 89,500 in 2026); no HXL row. It also has wage columns
   (`wage_non_qualified_labour`, `wage_qualified_labour`) worth a look for the optional minimum-wage addition.
+- Profiling findings (Nov 22, details in `docs/profiling/`):
+  - WFP: no duplicate keys, no prices <= 0, one unit per commodity, every row `Retail`/`LBP`; the 76 `aggregate`
+    rows are WFP's own exchange rate (Beirut, from May 2020 only), excluded from `fact_price`. After Jun 2024 WFP
+    prices only 8 markets, so Q4 has 26 districts for the Sep 2022, May 2023 and Oct 2023 analyses but about 8
+    afterwards: roughly 90 district-analysis points, not 130. Baabda district has two markets (1686 until Jun 2024,
+    10076 "Mount Lebanon" from Jan 2023). WFP's `market` name is often a governorate name: map by `market_id`.
+  - IPC: **no duplicate keys and no phase-sum errors** once areas are keyed on code *and* name (the earlier
+    "28 duplicates / 4 fraction errors" came from keying on the placeholder code `LBN-XXX-XXX` alone, which
+    several merged areas share). Staging must key areas on (code, name) for placeholders. 7 of 26 district names
+    are spelled differently in WFP (list in `docs/profiling/ipc.md`). The Sep 2026 analysis has only "Group 1-7"
+    areas: national rows only for that period.
+  - RTP: complete monthly national rate 2012-2026, no gaps or duplicates; its wage columns are empty in every row,
+    so the minimum-wage option needs another source. World Bank: the official rate was 1,507.5 until 2022,
+    about 13,900 in 2023 and 89,500 (unified with the market rate) since 2024.
+  - Run `python scripts/profile_sources.py` after any new extraction to refresh the profiles.
 - `.env` needs `CONTACT_EMAIL` and `HAPI_APP_IDENTIFIER`. The identifier is generated once from an app name
   and email through HAPI's `encode_app_identifier` endpoint; every HAPI request is refused without it.
 - Watermarks (`src/extract/watermark.py`): `read(source)` / `save(source, value)` in `data/state/watermarks.json`
@@ -127,7 +163,7 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 - Local setup: the pinned pandas/duckdb have no Python 3.14 builds; use Python 3.11–3.13 in `.venv`
   (Reem uses Homebrew `python@3.13`).
 - HAPI IPC for Lebanon (checked Nov 18): 1,721 rows in two pages of 1,000; district P-codes for the Sep 2022,
-  May 2023, Oct 2023 and Oct 2024 analyses; merged areas with code `LBN-XXX-XXX`; 28 duplicate keys;
+  May 2023, Oct 2023 and Oct 2024 analyses; merged areas with code `LBN-XXX-XXX`;
   no population-group field. Details in `docs/plan.md`, section 2.
 - Git identity: commits count only if the commit email is verified on the author's GitHub account.
   Reem's commits so far use two emails (`reem@stretchai.com`, `reem.marji2112@gmail.com`); both should be on her account.
