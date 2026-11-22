@@ -3,13 +3,13 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Nov 21, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Nov 22, 2026 by Reem · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
 
 ## Milestones
 
 | Milestone | Target | State |
 | --- | --- | --- |
-| 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | In progress (WFP, World Bank and RTP extractors done; HAPI left) |
+| 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | Done: all four extractors save raw files (orchestration in `run_pipeline.py` still to do) |
 | 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | Not started |
 | 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Not started |
 
@@ -23,17 +23,18 @@ then tells the other person it is their turn.
 | Missing `src/quality/tests.py` stub so the smoke test passes | Karim | `fix/smoke-test`, PR #2 |
 | HTTP client and raw writer (`src/extract/common.py`) with 8 unit tests | Karim | `feat/extract-common`, PR #3 |
 | WFP extractor (`src/extract/wfp.py`): prices and markets CSVs, skip if unchanged on HDX, 6 unit tests | Karim | `feat/extract-wfp`, PR #4 |
-| Shared HDX download (`common.extract_hdx_files`), World Bank extractor (`page`/`per_page`), RTP exchange-rate extractor, 5 unit tests | Karim | `feat/extract-worldbank-rtp` |
+| Shared HDX download (`common.extract_hdx_files`), World Bank extractor (`page`/`per_page`), RTP exchange-rate extractor, 5 unit tests | Karim | `feat/extract-worldbank-rtp`, PR #5 |
+| HAPI IPC extractor (`src/extract/hapi_ipc.py`): `limit`/`offset` pagination, optional `start_date`, key redacted from the manifest, 7 unit tests | Reem | `feat/extract-hapi` |
 
 ## Ready next (dependencies already met)
 
 Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
-1. `src/extract/hapi_ipc.py`: HAPI IPC extractor with `limit`/`offset` pagination (last extractor for milestone 1).
-2. `docs/profiling/wfp.md` and `docs/profiling/rtp_worldbank.md`: profile the raw files (now available locally).
-3. `run_pipeline.py` extract stage: call the four extractors in order with logging (needs HAPI first).
-4. `src/load/schema.sql`: dimensions, both facts, `quarantine`, `run_log`, with primary keys (plan, section 7).
-5. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
+1. `run_pipeline.py` extract stage (with `src/extract/watermark.py` read/save): call the four extractors in order with logging.
+2. `docs/profiling/wfp.md`, `docs/profiling/ipc.md` and `docs/profiling/rtp_worldbank.md`: profile the raw files (all four sources now available locally).
+3. `src/load/schema.sql`: dimensions, both facts, `quarantine`, `run_log`, with primary keys (plan, section 7).
+4. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
+5. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline); its extractor is now merged.
 
 ## Running what exists
 
@@ -44,6 +45,9 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
   `data/raw/rtp/<date>/` (same skip-if-unchanged rule). Only the currency file of the three RTP files is used.
 - `python -m src.extract.worldbank` fetches `FP.CPI.TOTL.ZG` and `PA.NUS.FCRF` page by page
   (`per_page=50`, so about 2 pages each) and saves each page as its own raw JSON. Always a full reload.
+- `python -m src.extract.hapi_ipc [--start-date YYYY-MM-DD]` fetches IPC rows for Lebanon from HAPI in pages of
+  1,000 (`limit`/`offset`) and saves each page as its own raw JSON in `data/raw/hapi_ipc/<date>/`. Without
+  `--start-date` it is a full pull; `extract(start_date=...)` is the hook for the IPC watermark (D15).
 - The month watermark and 3-month overlap are applied when staging loads the file, not at download.
 - Shared HDX logic lives in `common.extract_hdx_files(source, dataset_id, files, required=..., full=...)`:
   select CSVs by name keyword, skip unchanged files, save raw. Reuse it for any other HDX file.
@@ -75,6 +79,15 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
   (`wage_non_qualified_labour`, `wage_qualified_labour`) worth a look for the optional minimum-wage addition.
 - `.env` needs `CONTACT_EMAIL` and `HAPI_APP_IDENTIFIER`. The identifier is generated once from an app name
   and email through HAPI's `encode_app_identifier` endpoint; every HAPI request is refused without it.
+- HAPI live check (Nov 22): the response is `{"data": [...]}` with **no total count**, so the loop stops at the
+  first page shorter than `limit` (an exactly full last page costs one extra empty request). 1,721 rows = 1,000 + 721.
+  Fields per row: location/admin1/admin2 code and name, `admin_level`, `resource_hdx_id`, `ipc_phase` (string,
+  includes "3+" and "all"), `ipc_type`, `population_in_phase`, `population_fraction_in_phase`,
+  `reference_period_start`/`_end` (ISO datetimes). `start_date=2025-01-01` returns 605 rows.
+- The HAPI app identifier is sent as a query parameter, so `hapi_ipc.redact()` strips it from the URL written to
+  the manifest; reuse it if another module logs HAPI URLs.
+- Local setup: the pinned pandas/duckdb have no Python 3.14 builds; use Python 3.11–3.13 in `.venv`
+  (Reem uses Homebrew `python@3.13`).
 - HAPI IPC for Lebanon (checked Nov 18): 1,721 rows in two pages of 1,000; district P-codes for the Sep 2022,
   May 2023, Oct 2023 and Oct 2024 analyses; merged areas with code `LBN-XXX-XXX`; 28 duplicate keys;
   no population-group field. Details in `docs/plan.md`, section 2.
