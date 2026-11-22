@@ -25,7 +25,8 @@ then tells the other person it is their turn.
 | WFP extractor (`src/extract/wfp.py`): prices and markets CSVs, skip if unchanged on HDX, 6 unit tests | Karim | `feat/extract-wfp`, PR #4 |
 | Shared HDX download (`common.extract_hdx_files`), World Bank extractor (`page`/`per_page`), RTP exchange-rate extractor, 5 unit tests | Karim | `feat/extract-worldbank-rtp`, PR #5 |
 | HAPI IPC extractor (`src/extract/hapi_ipc.py`): `limit`/`offset` pagination, optional `start_date`, key redacted from the manifest, 7 unit tests | Reem | `feat/extract-hapi`, PR #6 |
-| Pipeline extract stage (`run_pipeline.py`) and watermark store (`src/extract/watermark.py` read/save), 6 unit tests | Reem | `feat/pipeline-extract` |
+| Pipeline extract stage (`run_pipeline.py`) and watermark store (`src/extract/watermark.py` read/save), 6 unit tests | Reem | `feat/pipeline-extract`, PR #7 |
+| README: incremental vs `--full` runs explained per source; Python 3.11–3.13 | Reem | `docs/readme-run-modes` |
 
 ## Ready next (dependencies already met)
 
