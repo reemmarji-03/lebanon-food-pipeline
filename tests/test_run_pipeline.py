@@ -1,0 +1,69 @@
+"""Unit tests for the extract stage of run_pipeline.py. Extractors are replaced by fakes: no network."""
+import logging
+
+import pytest
+
+import run_pipeline
+from src.extract import common, hapi_ipc, rtp_fx, watermark, wfp, worldbank
+
+
+@pytest.fixture
+def fakes(tmp_path, monkeypatch):
+    monkeypatch.setattr(common, "DATA", tmp_path / "data")
+    calls = []
+
+    def fake(name, n):
+        def extract(full=False, start_date=None):
+            calls.append((name, full, start_date))
+            return n
+        return extract
+
+    monkeypatch.setattr(wfp, "extract", fake("wfp", 10))
+    monkeypatch.setattr(rtp_fx, "extract", fake("rtp_fx", 20))
+    monkeypatch.setattr(worldbank, "extract", fake("worldbank", 30))
+    monkeypatch.setattr(hapi_ipc, "extract", fake("hapi_ipc", 40))
+    return {"calls": calls, "monkeypatch": monkeypatch}
+
+
+def test_runs_all_sources_in_order(fakes):
+    results = run_pipeline.run_extract()
+    assert [c[0] for c in fakes["calls"]] == ["wfp", "rtp_fx", "worldbank", "hapi_ipc"]
+    assert {s: r["records"] for s, r in results.items()} == {
+        "wfp": 10, "rtp_fx": 20, "worldbank": 30, "hapi_ipc": 40}
+    assert all(r["status"] == "ok" for r in results.values())
+
+
+def test_hapi_gets_watermark_unless_full(fakes):
+    watermark.save("hapi_ipc", "2025-04-01")
+    run_pipeline.run_extract(sources=["hapi_ipc"])
+    run_pipeline.run_extract(full=True, sources=["hapi_ipc"])
+    assert fakes["calls"] == [("hapi_ipc", False, "2025-04-01"), ("hapi_ipc", True, None)]
+
+
+def test_one_failure_does_not_stop_the_others(fakes):
+    def boom(full=False):
+        raise RuntimeError("HDX down")
+
+    fakes["monkeypatch"].setattr(rtp_fx, "extract", boom)
+    results = run_pipeline.run_extract()
+    assert results["rtp_fx"]["status"] == "failed"
+    assert "HDX down" in results["rtp_fx"]["error"]
+    assert results["hapi_ipc"]["records"] == 40
+    assert "failed" in run_pipeline.summarise(results)
+
+
+def test_main_exit_code_and_log_file(fakes, tmp_path, monkeypatch):
+    monkeypatch.setattr(common, "ROOT", tmp_path)
+    monkeypatch.setattr(common, "LOGS", tmp_path / "logs")
+    root = logging.getLogger()
+    before = list(root.handlers)
+    try:
+        assert run_pipeline.main([]) == 0
+        fakes["monkeypatch"].setattr(wfp, "extract", lambda full=False: 1 / 0)
+        assert run_pipeline.main(["--full"]) == 1
+    finally:
+        for h in root.handlers[len(before):]:
+            h.close()
+            root.removeHandler(h)
+    logs = list((tmp_path / "logs").glob("pipeline_*.log"))
+    assert logs and "Extract summary" in logs[0].read_text()
