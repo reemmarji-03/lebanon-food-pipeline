@@ -4,25 +4,109 @@ Usage:
     python run_pipeline.py            incremental run (watermarks + overlap windows)
     python run_pipeline.py --full     full extraction of every source
 
-Every run writes a log file to logs/ and one row to run_log
-(start, end, status, rows extracted, loaded, quarantined).
+Every run writes a log file to logs/ (and, once loading exists, one row to run_log:
+start, end, status, rows extracted, loaded, quarantined).
+
+Implemented so far: stage 1, extract. Each source runs even if an earlier one failed, because raw
+files already saved are useful on their own; the run then exits with status 1 so nothing downstream
+(and no watermark) runs on incomplete data.
 """
+
+from __future__ import annotations
+
 import argparse
 import logging
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from src.extract import common, hapi_ipc, rtp_fx, watermark, wfp, worldbank
+
+log = logging.getLogger("pipeline")
+
+# Order matters only for readability of the log: the sources are independent.
+SOURCES = ["wfp", "rtp_fx", "worldbank", "hapi_ipc"]
 
 
-def main() -> None:
+def setup_logging(log_dir: Path | None = None) -> Path:
+    """Log to the console and to logs/pipeline_<UTC time>.log. Returns the log file path."""
+    log_dir = log_dir or common.LOGS
+    log_dir.mkdir(parents=True, exist_ok=True)
+    path = log_dir / f"pipeline_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.log"
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    for handler in (logging.StreamHandler(), logging.FileHandler(path, encoding="utf-8")):
+        handler.setFormatter(fmt)
+        root.addHandler(handler)
+    return path
+
+
+def _extractor(source: str, full: bool):
+    """The call that extracts one source. HAPI is the only one filtered at the API by its watermark;
+    WFP and RTP apply theirs when staging, and World Bank is always a full reload."""
+    if source == "wfp":
+        return lambda: wfp.extract(full=full)
+    if source == "rtp_fx":
+        return lambda: rtp_fx.extract(full=full)
+    if source == "worldbank":
+        return lambda: worldbank.extract()
+    if source == "hapi_ipc":
+        start = None if full else watermark.read("hapi_ipc")
+        return lambda: hapi_ipc.extract(full=full, start_date=start)
+    raise ValueError(f"unknown source {source}")
+
+
+def run_extract(full: bool = False, sources: list[str] | None = None) -> dict[str, dict]:
+    """Run every extractor; one failure does not stop the others.
+
+    Returns {source: {"status": "ok" | "failed", "records": int, "seconds": float, "error": str | None}}.
+    """
+    results = {}
+    for source in sources or SOURCES:
+        started = time.monotonic()
+        log.info("extract %s: start (full=%s)", source, full)
+        try:
+            records = _extractor(source, full)()
+            results[source] = {"status": "ok", "records": records, "error": None}
+            log.info("extract %s: %d records", source, records)
+        except Exception as exc:  # noqa: BLE001 - logged with traceback and reported in the summary
+            results[source] = {"status": "failed", "records": 0, "error": f"{type(exc).__name__}: {exc}"}
+            log.exception("extract %s: failed", source)
+        results[source]["seconds"] = round(time.monotonic() - started, 1)
+    return results
+
+
+def summarise(results: dict[str, dict]) -> str:
+    """One line per source plus a total, for the end of the log."""
+    lines = [f"  {s:<10} {r['status']:<7} {r['records']:>7} records  {r['seconds']:>6.1f} s"
+             + (f"  {r['error']}" if r["error"] else "") for s, r in results.items()]
+    total = sum(r["records"] for r in results.values())
+    return "\n".join(["Extract summary:", *lines, f"  {'total':<10} {'':<7} {total:>7} records"])
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Lebanese food price pipeline")
     parser.add_argument("--full", action="store_true", help="full extraction instead of incremental")
-    args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    logging.info("Pipeline skeleton (full=%s): stages not implemented yet.", args.full)
-    # 1. extract   src/extract/{wfp,worldbank,rtp_fx,hapi_ipc}.py  -> data/raw/ + manifest
+    args = parser.parse_args(argv)
+    log_path = setup_logging()
+    log.info("pipeline start (full=%s), log file %s", args.full, log_path.relative_to(common.ROOT))
+
+    results = run_extract(full=args.full)
+    log.info("\n%s", summarise(results))
+    failed = [s for s, r in results.items() if r["status"] == "failed"]
+    if failed:
+        log.error("extract failed for %s: stopping before transform", ", ".join(failed))
+        return 1
+
     # 2. transform src/transform/stg_*.py, rules.py, marts.py       -> staging tables
     # 3. test      src/quality/tests.py                              -> quarantine, row accounting
     # 4. load      src/load/load.py                                  -> DuckDB warehouse
-    # 5. watermark saved only after a successful load
+    # 5. watermark saved only after a successful load (watermark.save)
+    log.info("pipeline done: transform, test and load stages not implemented yet")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
