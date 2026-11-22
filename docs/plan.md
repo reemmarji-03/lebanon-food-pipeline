@@ -36,7 +36,7 @@ What profiling already showed:
 
 - **WFP:** 40,702 rows (Aug 2012 – Aug 2026); mixed units (KG, 900 G, 5 L, 30 pcs); `priceflag` (actual / aggregate / forecast) and `pricetype` (retail / wholesale) need rules; a second header row of HXL tags (`#date`) must be dropped; WFP's own unofficial exchange-rate rows start only in May 2020.
 - **Exchange rate trap:** the official rate stayed near 1,507.5 LBP per USD long after the market rate multiplied, so the official rate is used as context only, never for conversion.
-- **IPC (HAPI, 1,721 rows):** all 26 districts have P-codes in the current analyses of Sep 2022, May 2023, Oct 2023 and Oct 2024 (17 in Apr 2025); later analyses merge districts into areas with the placeholder code `LBN-XXX-XXX`, one of which (Rachaya & Hasbaya) spans two governorates; 7 unnamed areas ("Group 1" to "Group 7"); 28 duplicate keys; 4 area-periods whose phase fractions are off by more than 3 %; no population-group field.
+- **IPC (HAPI, 1,721 rows):** all 26 districts have P-codes in the current analyses of Sep 2022, May 2023, Oct 2023 and Oct 2024 (16 in Apr 2025); later analyses merge districts into areas with the placeholder code `LBN-XXX-XXX`, one of which (Rachaya & Hasbaya) spans two governorates; 7 unnamed areas ("Group 1" to "Group 7"); no duplicate keys and no phase-sum errors once areas are keyed on code and name (several merged areas share the placeholder code); no population-group field. Details: `docs/profiling/`.
 
 ## 3. Architecture and repository layout
 
