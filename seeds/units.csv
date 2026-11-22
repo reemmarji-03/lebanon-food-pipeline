@@ -1,0 +1,18 @@
+unit,quantity,std_unit
+KG,1,kg
+10 KG,10,kg
+5 KG,5,kg
+125 G,0.125,kg
+160 G,0.16,kg
+185 G,0.185,kg
+200 G,0.2,kg
+500 G,0.5,kg
+660 G,0.66,kg
+700 G,0.7,kg
+750 G,0.75,kg
+800 G,0.8,kg
+900 G,0.9,kg
+5 L,5,L
+20 L,20,L
+30 pcs,30,item
+Head,1,item

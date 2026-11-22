@@ -1,0 +1,28 @@
+market_id,geo_key,market_name,wfp_admin1,wfp_admin2,district_pcode,district_name,governorate_pcode,governorate_name,latitude,longitude
+1684,M1684,Akkar,Akkar,Akkar,LB51,Akkar,LB7,Akkar,34.53,36.08
+1685,M1685,Aley,Mount Lebanon,Aley,LB31,Aley,LB3,Mount Lebanon,33.81,35.6
+1686,M1686,Baabda,Mount Lebanon,Baabda,LB32,Baabda,LB3,Mount Lebanon,33.83,35.54
+1687,M1687,Baalbek-El Hermel,Baalbek-El Hermel,Baalbek,LB21,Baalbek,LB8,Baalbek-El Hermel,34.0,36.21
+1688,M1688,Batroun,North,El Batroun,LB52,El Batroun,LB5,North,34.25,35.67
+1689,M1689,Beirut,Beirut,Beirut,LB11,Beirut,LB1,Beirut,33.89,35.5
+1690,M1690,Bint Jbeil,El Nabatieh,Bint Jubail,LB41,Bent Jbeil,LB4,El Nabatieh,33.12,35.43
+1691,M1691,Bechare,North,Bcharre,LB53,Bcharre,LB5,North,34.25,36.01
+1692,M1692,Chouf,Mount Lebanon,Chouf,LB33,Chouf,LB3,Mount Lebanon,33.65,35.59
+1693,M1693,El Metn,Mount Lebanon,El Meten,LB36,El Meten,LB3,Mount Lebanon,33.92,35.72
+1694,M1694,Hasbaya,El Nabatieh,Hasbaiya,LB42,Hasbaya,LB4,El Nabatieh,33.4,35.69
+1695,M1695,Hermel,Baalbek-El Hermel,El Hermel,LB22,El Hermel,LB8,Baalbek-El Hermel,34.4,36.39
+1696,M1696,Jbeil,Mount Lebanon,Jbeil,LB34,Jbeil,LB3,Mount Lebanon,34.12,35.65
+1697,M1697,Jezzine,South,Jezzine,LB62,Jezzine,LB6,South,33.54,35.59
+1698,M1698,Kesrwane,Mount Lebanon,Kasrouane,LB35,Kesrwane,LB3,Mount Lebanon,33.97,35.61
+1699,M1699,Koura,North,El Koura,LB54,El Koura,LB5,North,34.31,35.81
+1700,M1700,Marjayoun,El Nabatieh,Marjaayoun,LB43,Marjaayoun,LB4,El Nabatieh,33.36,35.59
+1701,M1701,Minieh-Dannieh,North,El Minieh-Danieh,LB55,El Minieh-Dennie,LB5,North,34.38,36.07
+1702,M1702,El Nabatieh,El Nabatieh,El Nabatiye,LB44,El Nabatieh,LB4,El Nabatieh,33.38,35.48
+1703,M1703,Rashaya,Bekaa,Rachiaya,LB23,Rachaya,LB2,Bekaa,33.53,35.87
+1704,M1704,South,South,Saida,LB61,Saida,LB6,South,33.56,35.38
+1705,M1705,North,North,Tripoli,LB56,Tripoli,LB5,North,34.44,35.83
+1706,M1706,Sour,South,Sour,LB63,Sour,LB6,South,33.27,35.2
+1707,M1707,West Beqaa,Bekaa,West Bekaa,LB24,West Bekaa,LB2,Bekaa,33.63,35.76
+1708,M1708,Bekaa,Bekaa,Zahle,LB25,Zahle,LB2,Bekaa,33.85,35.9
+1709,M1709,Zgharta,North,Zgharta,LB57,Zgharta,LB5,North,34.4,35.9
+10076,M10076,Mount Lebanon,Mount Lebanon,Baabda,LB32,Baabda,LB3,Mount Lebanon,33.85,35.54
