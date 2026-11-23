@@ -1,0 +1,40 @@
+ipc_area_code,ipc_area_name,geo_key,level,governorate_pcode,action,reason
+LBN,,LBN,national,,include,national total
+LB11,Beirut,LB11,district,LB1,include,
+LB21,Baalbek,LB21,district,LB8,include,
+LB22,El Hermel,LB22,district,LB8,include,
+LB23,Rachaya,LB23,district,LB2,include,
+LB24,West Bekaa,LB24,district,LB2,include,
+LB25,Zahle,LB25,district,LB2,include,
+LB31,Aley,LB31,district,LB3,include,
+LB32,Baabda,LB32,district,LB3,include,
+LB33,Chouf,LB33,district,LB3,include,
+LB34,Jbeil,LB34,district,LB3,include,
+LB35,Kesrwane,LB35,district,LB3,include,
+LB36,El Meten,LB36,district,LB3,include,
+LB41,Bent Jbeil,LB41,district,LB4,include,
+LB42,Hasbaya,LB42,district,LB4,include,
+LB43,Marjaayoun,LB43,district,LB4,include,
+LB44,El Nabatieh,LB44,district,LB4,include,
+LB51,Akkar,LB51,district,LB7,include,
+LB52,El Batroun,LB52,district,LB5,include,
+LB53,Bcharre,LB53,district,LB5,include,
+LB54,El Koura,LB54,district,LB5,include,
+LB55,El Minieh-Dennie,LB55,district,LB5,include,
+LB56,Tripoli,LB56,district,LB5,include,
+LB57,Zgharta,LB57,district,LB5,include,
+LB61,Saida,LB61,district,LB6,include,
+LB62,Jezzine,LB62,district,LB6,include,
+LB63,Sour,LB63,district,LB6,include,
+LBN-XXX-XXX,Baalbek & El Hermel,LB8,governorate_part,LB8,include,merged districts inside one governorate; used at governorate level only
+LBN-XXX-XXX,Bent Jbeil & Marjaayoun,LB4,governorate_part,LB4,include,merged districts inside one governorate; used at governorate level only
+LBN-XXX-XXX,El Koura & El Batroun,LB5,governorate_part,LB5,include,merged districts inside one governorate; used at governorate level only
+LBN-XXX-XXX,Zgharta & Bcharre,LB5,governorate_part,LB5,include,merged districts inside one governorate; used at governorate level only
+LBN-XXX-XXX,Rachaya & Hasbaya,,,,quarantine,"spans two governorates (Bekaa, El Nabatieh)"
+LBN-XXX-XXX,Group 1,,,,quarantine,area not identified in source
+LBN-XXX-XXX,Group 2,,,,quarantine,area not identified in source
+LBN-XXX-XXX,Group 3,,,,quarantine,area not identified in source
+LBN-XXX-XXX,Group 4,,,,quarantine,area not identified in source
+LBN-XXX-XXX,Group 5,,,,quarantine,area not identified in source
+LBN-XXX-XXX,Group 6,,,,quarantine,area not identified in source
+LBN-XXX-XXX,Group 7,,,,quarantine,area not identified in source

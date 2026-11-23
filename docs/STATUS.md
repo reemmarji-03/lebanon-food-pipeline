@@ -30,19 +30,33 @@ then tells the other person it is their turn.
 | Warehouse schema (`src/load/schema.sql`: 5 dimensions, 2 facts, mart, `quarantine`, `run_log` with primary keys and CHECKs), `load.connect` / `load.apply_schema`, 10 unit tests | Reem | `feat/load-schema`, PR #9 |
 | Profiling script (`scripts/profile_sources.py`) and the three profiles in `docs/profiling/` (wfp, rtp_worldbank, ipc) | Karim | `docs/profile-sources` |
 | Basket decision (chain-linked, D2/BR4) and `config/basket.yml` | Karim | `docs/profile-sources` |
+| Seeds: `units.csv`, `map_commodity.csv`, `map_market.csv`, `map_ipc_area.csv`, `crisis_events.csv`, checked against the real raw files; 7 consistency tests (`tests/test_seeds.py`) | Karim | `feat/seeds` |
 
 ## Ready next (dependencies already met)
 
 Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
-1. `seeds/units.csv` and `seeds/map_commodity.csv`: one unit per commodity (18 units, listed in
-   `docs/profiling/wfp.md`); commodity slugs must match `config/basket.yml` and the `commodity_key` format in
-   the schema notes below.
-2. `seeds/map_market.csv` (27 WFP `market_id` -> district P-code), `seeds/map_ipc_area.csv` (merged IPC areas ->
-   governorate, or quarantine), `seeds/crisis_events.csv`. Both P-code lists are in the profiles.
+1. Staging models (`src/transform/`): WFP prices -> `stg_price` (join `map_commodity` + `units` for price per
+   std unit, `map_market` for district/governorate, RTP rate for USD); HAPI -> `stg_ipc` (join `map_ipc_area` on
+   **(code, name)**). Then rules BR1-BR8 and data tests T1-T15.
+2. `feat/load-dims`: load `dim_commodity`, `dim_geography`, `dim_date` from the seeds (keys are already in them).
 3. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
 4. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
 5. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+
+## Seeds (Nov 22, `seeds/`)
+
+- `map_commodity.csv`: 32 WFP commodities -> `commodity_key` slug, category (WFP's own), WFP unit and std unit;
+  `Exchange rate (unofficial)` has `include=false`. Names with commas are CSV-quoted: read with a CSV parser.
+- `units.csv`: WFP unit -> quantity in std unit (`900 G` -> 0.9 kg, `30 pcs` -> 30 item). Price per std unit =
+  price / quantity.
+- `map_market.csv`: all 27 markets -> `geo_key` `M<id>`, district and governorate P-codes (IPC spelling), lat/lon.
+- **Governorate code trap:** the district prefix is not the governorate for Akkar (LB51 -> LB7) and
+  Baalbek / El Hermel (LB21, LB22 -> LB8). Always take `governorate_pcode` from the seed, never `pcode[:3]`.
+- `map_ipc_area.csv`: key is **(ipc_area_code, ipc_area_name)**; 26 districts + national `LBN` included; 4 merged
+  areas inside one governorate map to that governorate (`level=governorate_part`, summed into the governorate);
+  `Rachaya & Hasbaya` (spans two governorates) and `Group 1-7` go to quarantine with the stated reason.
+- `crisis_events.csv`: 7 dated events for chart annotations (Oct 2019 to Nov 2024).
 
 ## Decision: the basket index is chain-linked (D2, BR4, decided Nov 22)
 
