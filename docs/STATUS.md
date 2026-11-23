@@ -3,14 +3,14 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Nov 22, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Nov 23, 2026 by Reem · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
 
 ## Milestones
 
 | Milestone | Target | State |
 | --- | --- | --- |
 | 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | Done: `python run_pipeline.py` runs all four extractors and logs to `logs/` |
-| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema done) |
+| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions done) |
 | 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Not started |
 
 ## Done
@@ -31,6 +31,7 @@ then tells the other person it is their turn.
 | Profiling script (`scripts/profile_sources.py`) and the three profiles in `docs/profiling/` (wfp, rtp_worldbank, ipc) | Karim | `docs/profile-sources` |
 | Basket decision (chain-linked, D2/BR4) and `config/basket.yml` | Karim | `docs/profile-sources` |
 | Seeds: `units.csv`, `map_commodity.csv`, `map_market.csv`, `map_ipc_area.csv`, `crisis_events.csv`, checked against the real raw files; 7 consistency tests (`tests/test_seeds.py`) | Karim | `feat/seeds` |
+| Dimension loads (`load.load_dimensions`): `dim_date`, `dim_commodity`, `dim_geography` from the seeds, rebuilt with `CREATE OR REPLACE` in one transaction, 9 unit tests | Reem | `feat/load-dims` |
 
 ## Ready next (dependencies already met)
 
@@ -39,10 +40,9 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 1. Staging models (`src/transform/`): WFP prices -> `stg_price` (join `map_commodity` + `units` for price per
    std unit, `map_market` for district/governorate, RTP rate for USD); HAPI -> `stg_ipc` (join `map_ipc_area` on
    **(code, name)**). Then rules BR1-BR8 and data tests T1-T15.
-2. `feat/load-dims`: load `dim_commodity`, `dim_geography`, `dim_date` from the seeds (keys are already in them).
-3. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
-4. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-5. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+2. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
+3. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+4. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
 
 ## Seeds (Nov 22, `seeds/`)
 
@@ -94,8 +94,16 @@ price indices do when a basket changes. Settings in `config/basket.yml`:
 - Shared HDX logic lives in `common.extract_hdx_files(source, dataset_id, files, required=..., full=...)`:
   select CSVs by name keyword, skip unchanged files, save raw. Reuse it for any other HDX file.
 
-- `python -m src.load.load` creates `data/warehouse.duckdb` with every table from `src/load/schema.sql` and
-  prints row counts (all 0 until loading exists). Safe to re-run: only `CREATE TABLE IF NOT EXISTS`.
+- `python -m src.load.load` creates `data/warehouse.duckdb` with every table from `src/load/schema.sql`, loads the
+  three seed-based dimensions and prints row counts. Safe to re-run: a second run gives identical tables.
+- Dimensions (Nov 23): `dim_geography` = 62 rows (1 national `LBN`, 8 governorates, 26 districts, 27 markets);
+  merged IPC areas need no row because their `geo_key` is the governorate's. `dim_commodity` = 32 rows,
+  `in_basket` true for items in either basket of `config/basket.yml`. `dim_date` = every month from Jan 2012 to
+  Dec of next year (IPC projections may start next year); `crisis_phase` = phase of the latest event on or before
+  the month in `seeds/crisis_events.csv`, `pre-crisis` before Oct 2019.
+- Dimension rebuild method: `load.replace_table(con, table, df)` re-runs the table's own `schema.sql` definition
+  as `CREATE OR REPLACE TABLE` (via `load.table_ddl`), so keys and CHECKs survive, then inserts the DataFrame.
+  Reuse it for `dim_ipc_analysis` and `ind_year` once `stg_ipc` and `stg_worldbank` exist.
 
 ## Warehouse schema decisions (for whoever writes staging and loading)
 
@@ -114,9 +122,6 @@ price indices do when a basket changes. Settings in `config/basket.yml`:
   idempotency test should compare every table except `run_log`.
 - CHECK constraints are a last safety net (prices > 0, IPC phase and type values, fractions in 0–1). Bad rows
   must be quarantined by the data tests **before** loading; if a CHECK fires, the load fails loudly.
-- Dimension rebuild: `CREATE OR REPLACE TABLE ... AS SELECT` would drop the primary key, so either re-run the
-  table's DDL from `schema.sql` with `CREATE OR REPLACE TABLE` and insert, or `DELETE` + `INSERT` in one
-  transaction. Decide in `feat/load-dims`.
 - Observed IPC values (Nov 22): `ipc_type` only `current` and `first projection` so far (`second projection` is
   allowed); phases `1`–`5`, `3+`, `all`; `admin_level` 2 (district) or 0 (national).
 
