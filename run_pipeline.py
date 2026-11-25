@@ -7,7 +7,8 @@ Usage:
 Every run writes a log file to logs/ (and, once loading exists, one row to run_log:
 start, end, status, rows extracted, loaded, quarantined).
 
-Implemented so far: stage 1, extract, and stage 2, staging (src/transform/staging.py). Each source runs even if an earlier one failed, because raw
+Implemented so far: stage 1, extract; stage 2, staging (src/transform/staging.py); stage 3, data tests
+(src/quality/tests.py), which stop the run before loading when a stop-severity test fails. Each source runs even if an earlier one failed, because raw
 files already saved are useful on their own; the run then exits with status 1 so nothing downstream
 (and no watermark) runs on incomplete data.
 """
@@ -23,6 +24,7 @@ from pathlib import Path
 
 from src.extract import common, hapi_ipc, rtp_fx, watermark, wfp, worldbank
 from src.load import load
+from src.quality import tests
 from src.transform import staging
 
 log = logging.getLogger("pipeline")
@@ -93,6 +95,15 @@ def run_transform(full: bool = False) -> dict[str, int]:
         con.close()
 
 
+def run_tests(run_id: str) -> dict:
+    """Stage 3: data tests on the staging tables; quarantine written, valid_wfp / valid_ipc built."""
+    con = load.connect()
+    try:
+        return tests.run_all(con, run_id)
+    finally:
+        con.close()
+
+
 def summarise(results: dict[str, dict]) -> str:
     """One line per source plus a total, for the end of the log."""
     lines = [f"  {s:<10} {r['status']:<7} {r['records']:>7} records  {r['seconds']:>6.1f} s"
@@ -106,6 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--full", action="store_true", help="full extraction instead of incremental")
     args = parser.parse_args(argv)
     log_path = setup_logging()
+    run_id = log_path.stem.removeprefix("pipeline_")     # same id as the log file and run_log (D: run_id)
     log.info("pipeline start (full=%s), log file %s", args.full, log_path.relative_to(common.ROOT))
 
     results = run_extract(full=args.full)
@@ -122,11 +134,23 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     log.info("staging: %s", ", ".join(f"{t} {n}" for t, n in counts.items()))
 
-    # 2b. transform rules.py (BR4-BR8), marts.py                     -> fact rows, mart
-    # 3. test      src/quality/tests.py                              -> quarantine, row accounting
+    try:
+        checked = run_tests(run_id)
+    except Exception:
+        log.exception("data tests failed to run: stopping before load")
+        return 1
+    for source, a in checked["accounting"].items():
+        log.info("%s: %d rows in = %d passed + %d quarantined", source, a["rows_in"], a["rows_passed"],
+                 a["rows_quarantined"])
+    if checked["stop"]:
+        failed = [r.test_id for r in checked["results"] if r.severity == tests.STOP and not r.passed]
+        log.error("stop-severity test failed (%s): nothing loaded", ", ".join(failed))
+        return 1
+
+    # 3b. rules    rules.py (BR4-BR8), marts.py                      -> fact rows, mart; tests.check_facts
     # 4. load      src/load/load.py                                  -> DuckDB warehouse
     # 5. watermark saved only after a successful load (watermark.save)
-    log.info("pipeline done: test and load stages not implemented yet")
+    log.info("pipeline done: load stage not implemented yet")
     return 0
 
 

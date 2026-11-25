@@ -23,6 +23,7 @@ def fakes(tmp_path, monkeypatch):
     monkeypatch.setattr(worldbank, "extract", fake("worldbank", 30))
     monkeypatch.setattr(hapi_ipc, "extract", fake("hapi_ipc", 40))
     monkeypatch.setattr(run_pipeline, "run_transform", lambda full=False: {"stg_wfp": 1})
+    monkeypatch.setattr(run_pipeline, "run_tests", lambda run_id: {"results": [], "stop": False, "accounting": {}})
     return {"calls": calls, "monkeypatch": monkeypatch}
 
 
@@ -68,3 +69,19 @@ def test_main_exit_code_and_log_file(fakes, tmp_path, monkeypatch):
             root.removeHandler(h)
     logs = list((tmp_path / "logs").glob("pipeline_*.log"))
     assert logs and "Extract summary" in logs[0].read_text()
+
+
+def test_main_stops_when_a_stop_test_fails(fakes, tmp_path, monkeypatch):
+    from src.quality import tests
+    monkeypatch.setattr(common, "ROOT", tmp_path)
+    monkeypatch.setattr(common, "LOGS", tmp_path / "logs")
+    failing = tests.Result("T7", tests.STOP, "manifest", 1, "wfp/prices 40702 -> 100")
+    monkeypatch.setattr(run_pipeline, "run_tests", lambda run_id: {"results": [failing], "stop": True, "accounting": {}})
+    root = logging.getLogger()
+    before = list(root.handlers)
+    try:
+        assert run_pipeline.main([]) == 1
+    finally:
+        for h in root.handlers[len(before):]:
+            h.close()
+            root.removeHandler(h)
