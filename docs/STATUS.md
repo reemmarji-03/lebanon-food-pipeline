@@ -10,7 +10,7 @@ then tells the other person it is their turn.
 | Milestone | Target | State |
 | --- | --- | --- |
 | 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | Done: `python run_pipeline.py` runs all four extractors and logs to `logs/` |
-| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions, staging done) |
+| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions, staging, data tests done) |
 | 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Not started |
 
 ## Done
@@ -32,21 +32,48 @@ then tells the other person it is their turn.
 | Basket decision (chain-linked, D2/BR4) and `config/basket.yml` | Karim | `docs/profile-sources` |
 | Seeds: `units.csv`, `map_commodity.csv`, `map_market.csv`, `map_ipc_area.csv`, `crisis_events.csv`, checked against the real raw files; 7 consistency tests (`tests/test_seeds.py`) | Karim | `feat/seeds` |
 | Dimension loads (`load.load_dimensions`): `dim_date`, `dim_commodity`, `dim_geography` from the seeds, rebuilt with `CREATE OR REPLACE` in one transaction, 9 unit tests | Reem | `feat/load-dims` |
-| Staging: `stg_rtp_fx`, `stg_worldbank`, `stg_wfp`, `stg_ipc` (`src/transform/`), latest-raw finder (`raw.py`), rules BR1-BR3, transform stage in `run_pipeline.py`; 16 unit tests | Karim | `feat/staging` |
+| Staging: `stg_rtp_fx`, `stg_worldbank`, `stg_wfp`, `stg_ipc` (`src/transform/`), latest-raw finder (`raw.py`), rules BR1-BR3, transform stage in `run_pipeline.py`; 16 unit tests | Karim | `feat/staging`, PR #13 |
+| Data tests T1-T15 and quarantine (`src/quality/tests.py`, `quarantine.py`): `run_all` after staging (quarantine + `valid_wfp` / `valid_ipc`), `check_facts` for T1/T5/T15; test stage in `run_pipeline.py`; 9 unit tests | Karim | `feat/data-tests` |
 
 ## Ready next (dependencies already met)
 
 Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
-1. Data tests T1-T15 and quarantine (`src/quality/tests.py`, `quarantine.py`) on the staging tables; see
-   "Staging tables" below for which column each test reads.
-2. Rules BR4-BR8 (`src/transform/rules.py`): chain-linked basket index from `stg_wfp`, Phase 3+ share and
-   roll-up from `stg_ipc`.
-3. Fact loads (`load.load_facts`): `fact_price` (median per month, D7), `fact_food_insecurity`, `dim_ipc_analysis`
-   and `ind_year` (= `stg_worldbank` as is, via `load.replace_table`).
-4. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
-5. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-6. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+1. Rules BR4-BR8 (`src/transform/rules.py`): chain-linked basket index from **`valid_wfp`**, Phase 3+ share and
+   roll-up from **`valid_ipc`** (the rows that passed the data tests, not `stg_*`).
+2. Fact loads (`load.load_facts`) from `valid_wfp` / `valid_ipc`: `fact_price` (median per month, D7),
+   `fact_food_insecurity`, `dim_ipc_analysis` and `ind_year` (= `stg_worldbank` as is, via `load.replace_table`).
+   Build each fact into a candidate table first, run `tests.check_facts(con, '<cand_price>', '<cand_ipc>')`, and
+   upsert only if every result passed (all three are severity stop).
+3. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
+4. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+5. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+
+## Data tests (Nov 25, `src/quality/`)
+
+`tests.run_all(con, run_id)` runs after staging; `run_pipeline.py` stops (exit 1, nothing loaded) if a stop test fails.
+Real results on the Nov 21-22 raw data, identical on a second run (196 quarantine rows, refreshed, not copied):
+
+| Test | Severity | Result | Notes |
+| --- | --- | --- | --- |
+| T2 not null | quarantine | 0 | date, price, commodity, market |
+| T3 accepted values | quarantine | 76 | WFP's `aggregate` exchange-rate rows (D6): counted here, not silently dropped |
+| T4 price band | quarantine | 8 | Band = 0.25x-10x the commodity-month median: a floor as well as the plan's ceiling. Caught: chicken at 21.66 LBP/kg in Feb 2021 (2 markets, 0.002x); 4 June 2017 prices at 0.11-0.22x (eggs, red lentils, picon cheese, chicken), each followed by a normal July, so they were the false T10 jumps; sunflower oil at 0.21x (Zgharta, Jul 2021) and 0.16x (Minieh-Dannieh, May 2023). The Jul 2021 oil may be a real subsidised price: check before the report |
+| T6 mappings | warn | 0 | Unmapped commodity/unit/market rows are also quarantined (they cannot load); also lists basket items with no rows |
+| T7 volume | stop | pass | Compares the last two **full** pulls per file stem; skips pulls whose URL has `start_date=` |
+| T8 exchange rate | quarantine | 0 | |
+| T9 USD vs WFP | warn | 305 | Compared only in months where the official rate is within 5 % of the RTP rate (18,659 rows); 21,959 skipped. The 304 are 2024 months where WFP still used an older rate |
+| T10 jumps > 300 % | warn | 50 | Consecutive months only; warn, not quarantine, because real crisis moves must load. 44 are **April 2021: sugar and tomato paste jump 7-15x in about 22 markets at once** while the market rate rose 5 %: an item-specific change (subsidy removal or a WFP pack change), not inflation. Report-worthy; neither item is in the old basket, and the new basket starts at the Oct 2022 link, so the index is unaffected |
+| T11, T13, T14 | quarantine | 0 | T13 tolerance: Phase 3+ may differ from 3+4+5 by 1 % of the population analysed (HAPI rounds; max gap seen = 1 person) |
+| T12 fractions | warn | 0 | 229 area-analyses |
+| T15 (staging half) | quarantine / stop | 112 / 0 | Seed-marked areas quarantined (D12); an area missing from the seed stops the run |
+| T1, T5, T15 (facts) | stop | not run yet | `tests.check_facts` on the candidate fact tables, called by the fact load |
+
+- Accounting (asserted every run): WFP 40,702 = 40,618 passed + 84 quarantined; IPC 1,721 = 1,609 + 112.
+- **`valid_wfp` and `valid_ipc`** = the staged rows that passed. BR4-BR8 and the fact loads read these.
+- `quarantine` keys on (source, natural_key, test_id); `run_id` is refreshed when a re-run finds the same problem.
+  "Quarantined by this run" = `quarantine.keys_this_run(con, source, run_id)`; older run_ids are fixed problems.
+- `run_id` = the log file's time stamp (`logs/pipeline_<run_id>.log`); the load should write it to `run_log`.
 
 ## Staging tables (Nov 25, `src/transform/`)
 
@@ -113,8 +140,9 @@ price indices do when a basket changes. Settings in `config/basket.yml`:
   logs to the console and to `logs/pipeline_<UTC time>.log`, and prints a per-source summary. A failing source
   does not stop the others, but the run exits with status 1 and stops before transform. Transform, test and
   load are still placeholders at the end of `main()`.
-- After extraction the pipeline runs the transform stage (`run_pipeline.run_transform`): applies the schema and
-  rebuilds the four `stg_*` tables; a transform error exits 1. `python -m src.transform.staging` runs only that
+- After extraction the pipeline runs the transform stage (`run_pipeline.run_transform`: applies the schema and
+  rebuilds the four `stg_*` tables), then the data tests (`run_pipeline.run_tests`). An error in either, or a failed
+  stop test, exits 1 before anything is loaded. `python -m src.transform.staging` runs only that
   stage on the raw files already on disk (no network), which is the quickest way to test staging changes.
 
 - `python -m src.extract.wfp` downloads the WFP prices and markets CSVs to `data/raw/wfp/<date>/` and
