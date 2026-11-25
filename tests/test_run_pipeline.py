@@ -5,6 +5,7 @@ import pytest
 
 import run_pipeline
 from src.extract import common, hapi_ipc, rtp_fx, watermark, wfp, worldbank
+from src.load import load
 
 
 @pytest.fixture
@@ -24,7 +25,26 @@ def fakes(tmp_path, monkeypatch):
     monkeypatch.setattr(hapi_ipc, "extract", fake("hapi_ipc", 40))
     monkeypatch.setattr(run_pipeline, "run_transform", lambda full=False: {"stg_wfp": 1})
     monkeypatch.setattr(run_pipeline, "run_tests", lambda run_id: {"results": [], "stop": False, "accounting": {}})
+    monkeypatch.setattr(run_pipeline, "run_load", lambda run_id: {"dimensions": {}, "facts": {}})
     return {"calls": calls, "monkeypatch": monkeypatch}
+
+
+def test_fact_check_failure_exits_1(fakes, tmp_path, monkeypatch):
+    monkeypatch.setattr(common, "ROOT", tmp_path)
+    monkeypatch.setattr(common, "LOGS", tmp_path / "logs")
+
+    def failing_load(run_id):
+        raise load.FactCheckFailed("T5 stop cand_fact_price 1 failed")
+
+    monkeypatch.setattr(run_pipeline, "run_load", failing_load)
+    root = logging.getLogger()
+    before = list(root.handlers)
+    try:
+        assert run_pipeline.main([]) == 1
+    finally:
+        for h in root.handlers[len(before):]:
+            h.close()
+            root.removeHandler(h)
 
 
 def test_runs_all_sources_in_order(fakes):

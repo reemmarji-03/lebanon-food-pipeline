@@ -8,7 +8,8 @@ Every run writes a log file to logs/ (and, once loading exists, one row to run_l
 start, end, status, rows extracted, loaded, quarantined).
 
 Implemented so far: stage 1, extract; stage 2, staging (src/transform/staging.py); stage 3, data tests
-(src/quality/tests.py), which stop the run before loading when a stop-severity test fails. Each source runs even if an earlier one failed, because raw
+(src/quality/tests.py), which stop the run before loading when a stop-severity test fails; stage 4, load
+(dimensions, ind_year, fact_price; src/load/load.py). Each source runs even if an earlier one failed, because raw
 files already saved are useful on their own; the run then exits with status 1 so nothing downstream
 (and no watermark) runs on incomplete data.
 """
@@ -104,6 +105,22 @@ def run_tests(run_id: str) -> dict:
         con.close()
 
 
+def run_load(run_id: str) -> dict:
+    """Stage 4: dimensions from the seeds, ind_year from staging, then the facts.
+
+    The fact load runs the stop tests T1/T5 on its candidate rows and raises load.FactCheckFailed,
+    writing nothing to the fact, if one fails.
+    """
+    con = load.connect()
+    try:
+        load.apply_schema(con)
+        dims = load.load_dimensions(con)
+        dims["ind_year"] = load.load_ind_year(con)
+        return {"dimensions": dims, "facts": load.load_facts(con, run_id)}
+    finally:
+        con.close()
+
+
 def summarise(results: dict[str, dict]) -> str:
     """One line per source plus a total, for the end of the log."""
     lines = [f"  {s:<10} {r['status']:<7} {r['records']:>7} records  {r['seconds']:>6.1f} s"
@@ -147,10 +164,22 @@ def main(argv: list[str] | None = None) -> int:
         log.error("stop-severity test failed (%s): nothing loaded", ", ".join(failed))
         return 1
 
-    # 3b. rules    rules.py (BR4-BR8), marts.py                      -> fact rows, mart; tests.check_facts
-    # 4. load      src/load/load.py                                  -> DuckDB warehouse
-    # 5. watermark saved only after a successful load (watermark.save)
-    log.info("pipeline done: load stage not implemented yet")
+    try:
+        loaded = run_load(run_id)
+    except load.FactCheckFailed as exc:
+        log.error("stop-severity fact test failed (%s): facts not written", exc)
+        return 1
+    except Exception:
+        log.exception("load failed")
+        return 1
+    log.info("dimensions: %s", ", ".join(f"{t} {n}" for t, n in loaded["dimensions"].items()))
+    for table, c in loaded["facts"].items():
+        log.info("%s: %d candidates -> %d inserted, %d updated, %d unchanged",
+                 table, c["candidates"], c["inserted"], c["updated"], c["unchanged"])
+
+    # still to come: fact_food_insecurity and dim_ipc_analysis (feat/load-fact-ipc), BR4-BR8 and the mart,
+    # watermark saved only after a successful load (feat/watermark), run_log row (feat/pipeline-full)
+    log.info("pipeline done")
     return 0
 
 

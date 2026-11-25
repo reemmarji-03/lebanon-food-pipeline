@@ -3,14 +3,14 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Nov 25, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Nov 25, 2026 by Reem · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
 
 ## Milestones
 
 | Milestone | Target | State |
 | --- | --- | --- |
 | 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | Done: `python run_pipeline.py` runs all four extractors and logs to `logs/` |
-| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions, staging, data tests done) |
+| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions, staging, data tests, both facts done; watermark, run_log, idempotency test left) |
 | 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Not started |
 
 ## Done
@@ -34,6 +34,7 @@ then tells the other person it is their turn.
 | Dimension loads (`load.load_dimensions`): `dim_date`, `dim_commodity`, `dim_geography` from the seeds, rebuilt with `CREATE OR REPLACE` in one transaction, 9 unit tests | Reem | `feat/load-dims` |
 | Staging: `stg_rtp_fx`, `stg_worldbank`, `stg_wfp`, `stg_ipc` (`src/transform/`), latest-raw finder (`raw.py`), rules BR1-BR3, transform stage in `run_pipeline.py`; 16 unit tests | Karim | `feat/staging`, PR #13 |
 | Data tests T1-T15 and quarantine (`src/quality/tests.py`, `quarantine.py`): `run_all` after staging (quarantine + `valid_wfp` / `valid_ipc`), `check_facts` for T1/T5/T15; test stage in `run_pipeline.py`; 9 unit tests | Karim | `feat/data-tests` |
+| Fact loads: `fact_price`, `fact_food_insecurity`, `dim_ipc_analysis`, `ind_year` (`load.load_facts`, `load.upsert_changed`), load stage in `run_pipeline.py`, 17 unit tests | Reem | `feat/load-facts` |
 
 ## Ready next (dependencies already met)
 
@@ -41,13 +42,47 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
 1. Rules BR4-BR8 (`src/transform/rules.py`): chain-linked basket index from **`valid_wfp`**, Phase 3+ share and
    roll-up from **`valid_ipc`** (the rows that passed the data tests, not `stg_*`).
-2. Fact loads (`load.load_facts`) from `valid_wfp` / `valid_ipc`: `fact_price` (median per month, D7),
-   `fact_food_insecurity`, `dim_ipc_analysis` and `ind_year` (= `stg_worldbank` as is, via `load.replace_table`).
-   Build each fact into a candidate table first, run `tests.check_facts(con, '<cand_price>', '<cand_ipc>')`, and
-   upsert only if every result passed (all three are severity stop).
-3. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
-4. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-5. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+2. `feat/watermark` (Reem): save each source's watermark after its load succeeds (latest `date_key` for WFP/RTP,
+   latest IPC `period_start` for HAPI); then `feat/pipeline-full`: `run_log` row and the idempotency test.
+3. `fix/http-202`: HDX answers our client with **HTTP 202 and an empty body** since Nov 25 (see handoff notes);
+   `common.get` treats it as success and the extractors crash on JSON parsing.
+4. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
+5. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+6. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+
+## Fact loads (Nov 25, `src/load/load.py`)
+
+- Load stage (`run_pipeline.run_load`): `apply_schema` -> `load_dimensions` (seeds) -> `load_ind_year`
+  (`stg_worldbank` as is, 66 years) -> `load_facts` (`fact_price`, then `dim_ipc_analysis` + `fact_food_insecurity`). A failing fact stop test raises
+  `load.FactCheckFailed`; the pipeline logs it and exits 1 with the fact untouched.
+- `fact_price` from `valid_wfp`: temp table `cand_fact_price` = median per (date_key, commodity_key, geo_key),
+  `n_obs` = rows behind it (always 1 on today's data; asserted `sum(n_obs)` = valid rows) -> T1/T5 via
+  `tests.check_facts` -> `upsert_changed` in one transaction.
+- **`load.upsert_changed(con, target, candidates, key, values, run_id)`**: upserts only rows that are new or whose
+  values differ (`IS DISTINCT FROM`), so a second run changes nothing, not even `run_id`/`loaded_at`; `run_id`
+  = the run that last changed the row. Returns inserted/updated/unchanged. Reuse it for `fact_food_insecurity`.
+  A plain `INSERT OR REPLACE` would rewrite every row's `run_id` each run and break the idempotency test.
+- Rows in `fact_price` that are not in this run's candidates are kept (incremental runs stage only recent months).
+- `fact_food_insecurity` from `valid_ipc` (`load.load_fact_ipc`): candidates per (analysis_key, geo_key, ipc_phase);
+  the two merged areas in `LB5` (El Koura & El Batroun, Zgharta & Bcharre) are **summed**, fraction recomputed as
+  population / population analysed (single-area rows keep HAPI's fraction). New column **`source_areas`** names
+  the IPC areas behind each row: every `governorate`-level row is built from merged areas only, so it covers only
+  those districts (BR6 should roll governorates up from districts instead). Real data: 1,609 valid rows ->
+  1,595 fact rows (14 summed), 13 analyses (Sep 2022 to the Mar 2027 projection); second run 0 changed.
+- **`dim_ipc_analysis` is upserted, not rebuilt (deviation from the "dimensions CREATE OR REPLACE" rule, decided
+  Nov 25):** it is the only dimension built from incremental data; once the HAPI watermark is saved, a run fetches
+  only recent analyses, and a rebuild would delete older analyses the fact still references (T15 would stop).
+  `resource_hdx_id` lists every HDX file of the analysis, comma-separated (districts, national, merged areas).
+  The dimension upsert, T15 and the fact upsert share one transaction.
+- Schema changes (Nov 25): `fact_food_insecurity.source_areas` added (`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`
+  for older warehouses); `dim_ipc_analysis` lost the redundant `UNIQUE (period_start, ipc_type)` (the key already
+  encodes both, and DuckDB cannot upsert UNIQUE columns; `load._migrate` recreates the table if it is still empty).
+  `upsert_changed` now uses `INSERT ... ON CONFLICT (key) DO UPDATE` (same effect as `INSERT OR REPLACE`).
+- Real data (Nov 25, offline run on the Nov 22 raw files): 40,618 rows, Aug 2012 to Aug 2026, 27 markets,
+  32 commodities; second run 0 inserted, 0 updated, 40,618 unchanged.
+- `valid_wfp` rows with `exclude_reason` or `is_observed = false` make the load raise instead of being dropped:
+  they must be quarantined by the tests first (none today).
+- `tests/test_run_pipeline.py` now stubs `run_load`; before that, the `main()` test wrote to the real warehouse.
 
 ## Data tests (Nov 25, `src/quality/`)
 
@@ -204,6 +239,13 @@ price indices do when a basket changes. Settings in `config/basket.yml`:
   Use the same pattern for extractor tests.
 
 ## Handoff notes
+
+- **HDX/HAPI block (Nov 25, evening):** every request from our client to `data.humdata.org` gets **HTTP 202 with an
+  empty `text/html` body**, so all extracts fail with `JSONDecodeError`. Plain `curl` to the same URL got JSON, so it
+  looks like bot protection reacting to the client, not an outage. We keep the honest User-Agent (project rule);
+  do not change it to look like a browser. Next: retry later; if it persists, check HDX's API guidance or contact
+  HDX. `common.get` should treat a 202/empty body as retryable and then fail with a clear message (`fix/http-202`).
+  Transform, tests and load still run on the raw files already on disk.
 
 - `scripts/proof_of_sources.py` already pulls WFP, World Bank and RTP; reuse its logic in the extractors
   (it handles the HDX package lookup and the HXL tag row), but call `common.get` / `common.save_raw`.

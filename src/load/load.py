@@ -32,6 +32,12 @@ SEEDS = common.ROOT / "seeds"
 BASKET_CONFIG = common.ROOT / "config" / "basket.yml"
 FIRST_MONTH = "2012-01"        # D1: load everything from 2012
 PRE_CRISIS = "pre-crisis"      # crisis_phase before the first event in seeds/crisis_events.csv
+IND_YEAR_COLUMNS = ["year", "cpi_inflation_pct", "cpi_index_2019", "official_fx"]
+FACT_PRICE_KEY = ["date_key", "commodity_key", "geo_key"]
+FACT_PRICE_VALUES = ["price_lbp_std", "price_usd_std", "fx_rate_used", "price_raw", "unit_raw", "n_obs"]
+FACT_IPC_KEY = ["analysis_key", "geo_key", "ipc_phase"]
+FACT_IPC_VALUES = ["date_key", "population_in_phase", "population_analysed", "fraction_in_phase", "source_areas"]
+IPC_ANALYSIS_VALUES = ["resource_hdx_id", "period_start", "period_end", "ipc_type"]
 GEO_COLUMNS = ["geo_key", "level", "market_id", "market_name", "district_name", "district_pcode",
                "governorate_name", "governorate_pcode", "lat", "lon"]
 
@@ -52,12 +58,26 @@ def connect(path: Path | str | None = None) -> duckdb.DuckDBPyConnection:
     return duckdb.connect(str(path))
 
 
+def _migrate(con: duckdb.DuckDBPyConnection) -> None:
+    """Bring warehouses created by an earlier schema.sql up to date (CREATE IF NOT EXISTS cannot).
+
+    Nov 25: dim_ipc_analysis lost its UNIQUE (period_start, ipc_type). DuckDB cannot drop a constraint,
+    so the table is recreated, but only while it is still empty (it had never been loaded before then).
+    """
+    old_unique = con.execute("""SELECT count(*) FROM duckdb_constraints()
+                                WHERE table_name = 'dim_ipc_analysis' AND constraint_type = 'UNIQUE'""").fetchone()[0]
+    if old_unique and not con.execute("SELECT count(*) FROM dim_ipc_analysis").fetchone()[0]:
+        con.execute(table_ddl("dim_ipc_analysis"))
+        log.info("dim_ipc_analysis recreated without UNIQUE (period_start, ipc_type)")
+
+
 def apply_schema(con: duckdb.DuckDBPyConnection) -> list[str]:
     """Create any missing warehouse table; existing tables and their rows are left untouched.
 
     Returns the warehouse tables present afterwards, in the order of TABLES.
     """
     con.execute(SCHEMA.read_text(encoding="utf-8"))
+    _migrate(con)
     present = {row[0] for row in con.execute(
         "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'").fetchall()}
     missing = [t for t in TABLES if t not in present]
@@ -232,9 +252,198 @@ def load_dimensions(con: duckdb.DuckDBPyConnection, seeds_dir: Path | None = Non
     return counts
 
 
-def load_facts(con) -> None:
-    """TODO."""
-    raise NotImplementedError
+class FactCheckFailed(RuntimeError):
+    """A stop-severity fact test (T1, T5, T15) failed on the candidate rows: nothing was written."""
+
+
+def load_ind_year(con: duckdb.DuckDBPyConnection) -> int:
+    """Rebuild ind_year from stg_worldbank (same columns, one row per year). Returns rows."""
+    df = con.execute(f"SELECT {', '.join(IND_YEAR_COLUMNS)} FROM stg_worldbank ORDER BY year").df()
+    n = replace_table(con, "ind_year", df)
+    log.info("ind_year: %d rows", n)
+    return n
+
+
+def build_fact_price_candidates(con: duckdb.DuckDBPyConnection, source: str = "valid_wfp") -> int:
+    """Collapse the rows that passed the data tests to one row per (month, commodity, market) (D7).
+
+    Several observations for one key -> median price, with n_obs recording how many. Writes the temp
+    table cand_fact_price and returns its row count. Every input row must be a candidate: rows excluded
+    by design (D6) or without a USD price should already be in quarantine, so finding one here is an error
+    rather than a silent drop.
+    """
+    stray = con.execute(f"""SELECT count(*) FROM {source}
+                            WHERE exclude_reason IS NOT NULL OR NOT is_observed""").fetchone()[0]
+    if stray:
+        raise ValueError(f"{source}: {stray} rows are excluded or not observed; they should be quarantined")
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE cand_fact_price AS
+        SELECT CAST(date_key AS INTEGER)   AS date_key,
+               commodity_key,
+               geo_key,
+               median(price_lbp_std)       AS price_lbp_std,
+               median(price_usd_std)       AS price_usd_std,
+               median(fx_rate)             AS fx_rate_used,
+               median(price_raw)           AS price_raw,
+               string_agg(DISTINCT unit_raw, ' / ' ORDER BY unit_raw) AS unit_raw,
+               CAST(count(*) AS INTEGER)   AS n_obs
+        FROM {source}
+        GROUP BY date_key, commodity_key, geo_key""")
+    rows_in, rows_out, obs = con.execute(f"""
+        SELECT (SELECT count(*) FROM {source}), count(*), coalesce(sum(n_obs), 0)
+        FROM cand_fact_price""").fetchone()
+    if obs != rows_in:  # accounting: every valid row is behind exactly one fact row
+        raise AssertionError(f"fact_price accounting: {rows_in} valid rows but n_obs sums to {obs}")
+    return rows_out
+
+
+def upsert_changed(con: duckdb.DuckDBPyConnection, target: str, candidates: str, key: list[str],
+                   values: list[str], run_id: str | None = None) -> dict[str, int]:
+    """Insert or replace only the candidate rows that are new or whose values changed.
+
+    Unchanged rows are left alone, so a second run with the same data changes nothing (not even
+    run_id or loaded_at): run_id records the run that last changed the row. Pass run_id=None for a
+    table without run_id / loaded_at columns (dim_ipc_analysis).
+    Returns {"inserted", "updated", "unchanged"}.
+    """
+    join = " AND ".join(f"c.{k} = t.{k}" for k in key)
+    differs = " OR ".join(f"c.{v} IS DISTINCT FROM t.{v}" for v in values)
+    cols = key + values
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE _changed AS
+        SELECT c.*, t.{key[0]} IS NULL AS is_new
+        FROM {candidates} c LEFT JOIN {target} t ON {join}
+        WHERE t.{key[0]} IS NULL OR {differs}""")
+    inserted, updated = con.execute(
+        "SELECT count(*) FILTER (WHERE is_new), count(*) FILTER (WHERE NOT is_new) FROM _changed").fetchone()
+    # Same effect as INSERT OR REPLACE (replace the row that has this key), with the key named explicitly.
+    stamp = [] if run_id is None else ["run_id", "loaded_at"]
+    select = ", ".join(cols + (["?", "current_timestamp"] if stamp else []))
+    updates = ", ".join(f"{c} = excluded.{c}" for c in values + stamp)
+    con.execute(f"""
+        INSERT INTO {target} ({', '.join(cols + stamp)})
+        SELECT {select} FROM _changed
+        ON CONFLICT ({', '.join(key)}) DO UPDATE SET {updates}""", [run_id] if stamp else [])
+    con.execute("DROP TABLE _changed")
+    total = con.execute(f"SELECT count(*) FROM {candidates}").fetchone()[0]
+    return {"inserted": inserted, "updated": updated, "unchanged": total - inserted - updated}
+
+
+def load_fact_price(con: duckdb.DuckDBPyConnection, run_id: str, source: str = "valid_wfp") -> dict[str, int]:
+    """Load fact_price from the rows that passed the data tests.
+
+    1. Build candidates (median per month, commodity and market).
+    2. Run the stop tests T1 and T5 on the candidates (tests.check_facts); if any fails, raise
+       FactCheckFailed and write nothing.
+    3. Upsert the new or changed rows in one transaction.
+    Rows already in fact_price but not in this run's candidates are kept: an incremental run stages
+    only the recent months, and older months stay as loaded.
+    """
+    from src.quality import tests  # imported here: src.quality.tests imports this module
+
+    n = build_fact_price_candidates(con, source)
+    results = [r for r in tests.check_facts(con, "cand_fact_price", "fact_food_insecurity")
+               if r.table == "cand_fact_price"]
+    for r in results:
+        log.info("%s", r)
+    failed = [r for r in results if not r.passed]
+    if failed:
+        raise FactCheckFailed("; ".join(str(r) for r in failed))
+
+    con.execute("BEGIN TRANSACTION")
+    try:
+        counts = upsert_changed(con, "fact_price", "cand_fact_price", FACT_PRICE_KEY, FACT_PRICE_VALUES, run_id)
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+    log.info("fact_price: %d candidates -> %d inserted, %d updated, %d unchanged",
+             n, counts["inserted"], counts["updated"], counts["unchanged"])
+    return {"candidates": n, **counts}
+
+
+def build_ipc_candidates(con: duckdb.DuckDBPyConnection, source: str = "valid_ipc") -> tuple[int, int]:
+    """Candidate tables for dim_ipc_analysis and fact_food_insecurity from the rows that passed the tests.
+
+    - cand_dim_ipc_analysis: one row per analysis (period start + type). An analysis is published in
+      several HDX files (districts, national, merged areas), so resource_hdx_id lists them all.
+    - cand_fact_ipc: one row per (analysis, geo_key, phase). Merged IPC areas inside one governorate
+      share the governorate's geo_key (El Koura & El Batroun and Zgharta & Bcharre are both LB5), so their
+      populations are summed and the fraction recomputed; source_areas names the areas behind each row,
+      because a governorate built from merged areas covers only those districts.
+    Returns (analyses, fact rows).
+    """
+    stray = con.execute(f"""SELECT count(*) FROM {source}
+                            WHERE map_action <> 'include' OR is_duplicate""").fetchone()[0]
+    if stray:
+        raise ValueError(f"{source}: {stray} rows are not 'include' or are duplicates; they should be quarantined")
+    ends = con.execute(f"""SELECT count(*) FROM (SELECT analysis_key FROM {source}
+                           GROUP BY analysis_key HAVING count(DISTINCT period_end) > 1)""").fetchone()[0]
+    if ends:
+        raise ValueError(f"{source}: {ends} analyses report more than one period_end")
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE cand_dim_ipc_analysis AS
+        SELECT analysis_key,
+               string_agg(DISTINCT resource_hdx_id, ',' ORDER BY resource_hdx_id) AS resource_hdx_id,
+               CAST(min(period_start) AS DATE) AS period_start,
+               CAST(max(period_end) AS DATE)   AS period_end,
+               any_value(ipc_type)             AS ipc_type
+        FROM {source}
+        GROUP BY analysis_key""")
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE cand_fact_ipc AS
+        SELECT analysis_key,
+               geo_key,
+               CAST(any_value(date_key) AS INTEGER) AS date_key,
+               ipc_phase,
+               CAST(sum(population_in_phase) AS BIGINT) AS population_in_phase,
+               CAST(sum(population_analysed) AS BIGINT) AS population_analysed,
+               CASE WHEN count(*) = 1 THEN any_value(fraction_in_phase)
+                    ELSE sum(population_in_phase) / nullif(sum(population_analysed), 0) END AS fraction_in_phase,
+               string_agg(DISTINCT nullif(area_name, ''), '; ' ORDER BY nullif(area_name, '')) AS source_areas
+        FROM {source}
+        GROUP BY analysis_key, geo_key, ipc_phase""")
+    return (con.execute("SELECT count(*) FROM cand_dim_ipc_analysis").fetchone()[0],
+            con.execute("SELECT count(*) FROM cand_fact_ipc").fetchone()[0])
+
+
+def load_fact_ipc(con: duckdb.DuckDBPyConnection, run_id: str, source: str = "valid_ipc") -> dict[str, int]:
+    """Load dim_ipc_analysis and fact_food_insecurity from the rows that passed the data tests.
+
+    dim_ipc_analysis is upserted, not rebuilt: once the HAPI watermark is saved, a run fetches only the
+    recent analyses, and rebuilding would delete older analyses that the fact still points at.
+    Both upserts and the T15 stop test (every geo_key, analysis_key and date_key exists in its dimension)
+    run in one transaction; if T15 fails, both are rolled back and FactCheckFailed is raised.
+    """
+    from src.quality import tests  # imported here: src.quality.tests imports this module
+
+    n_analyses, n = build_ipc_candidates(con, source)
+    con.execute("BEGIN TRANSACTION")
+    try:
+        analyses = upsert_changed(con, "dim_ipc_analysis", "cand_dim_ipc_analysis",
+                                  ["analysis_key"], IPC_ANALYSIS_VALUES)
+        results = [r for r in tests.check_facts(con, "fact_price", "cand_fact_ipc") if r.table == "cand_fact_ipc"]
+        for r in results:
+            log.info("%s", r)
+        failed = [r for r in results if not r.passed]
+        if failed:
+            raise FactCheckFailed("; ".join(str(r) for r in failed))
+        counts = upsert_changed(con, "fact_food_insecurity", "cand_fact_ipc", FACT_IPC_KEY, FACT_IPC_VALUES, run_id)
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+    log.info("dim_ipc_analysis: %d analyses -> %d inserted, %d updated, %d unchanged",
+             n_analyses, analyses["inserted"], analyses["updated"], analyses["unchanged"])
+    log.info("fact_food_insecurity: %d candidates -> %d inserted, %d updated, %d unchanged",
+             n, counts["inserted"], counts["updated"], counts["unchanged"])
+    return {"candidates": n, **counts, "analyses": n_analyses}
+
+
+def load_facts(con: duckdb.DuckDBPyConnection, run_id: str) -> dict[str, dict[str, int]]:
+    """Load both fact tables (each in its own transaction; a re-run is idempotent either way)."""
+    return {"fact_price": load_fact_price(con, run_id),
+            "fact_food_insecurity": load_fact_ipc(con, run_id)}
 
 
 if __name__ == "__main__":
