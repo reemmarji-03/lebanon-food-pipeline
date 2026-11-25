@@ -7,7 +7,7 @@ Usage:
 Every run writes a log file to logs/ (and, once loading exists, one row to run_log:
 start, end, status, rows extracted, loaded, quarantined).
 
-Implemented so far: stage 1, extract. Each source runs even if an earlier one failed, because raw
+Implemented so far: stage 1, extract, and stage 2, staging (src/transform/staging.py). Each source runs even if an earlier one failed, because raw
 files already saved are useful on their own; the run then exits with status 1 so nothing downstream
 (and no watermark) runs on incomplete data.
 """
@@ -22,6 +22,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from src.extract import common, hapi_ipc, rtp_fx, watermark, wfp, worldbank
+from src.load import load
+from src.transform import staging
 
 log = logging.getLogger("pipeline")
 
@@ -78,6 +80,19 @@ def run_extract(full: bool = False, sources: list[str] | None = None) -> dict[st
     return results
 
 
+def run_transform(full: bool = False) -> dict[str, int]:
+    """Stage 2: rebuild the stg_* tables in the warehouse from the latest raw files.
+
+    Incremental runs pass the saved watermarks so WFP stages only its overlap window; --full stages all.
+    """
+    con = load.connect()
+    try:
+        load.apply_schema(con)
+        return staging.build_all(con, watermarks={} if full else watermark.read_all())
+    finally:
+        con.close()
+
+
 def summarise(results: dict[str, dict]) -> str:
     """One line per source plus a total, for the end of the log."""
     lines = [f"  {s:<10} {r['status']:<7} {r['records']:>7} records  {r['seconds']:>6.1f} s"
@@ -100,11 +115,18 @@ def main(argv: list[str] | None = None) -> int:
         log.error("extract failed for %s: stopping before transform", ", ".join(failed))
         return 1
 
-    # 2. transform src/transform/stg_*.py, rules.py, marts.py       -> staging tables
+    try:
+        counts = run_transform(full=args.full)
+    except Exception:
+        log.exception("transform failed: stopping before tests and load")
+        return 1
+    log.info("staging: %s", ", ".join(f"{t} {n}" for t, n in counts.items()))
+
+    # 2b. transform rules.py (BR4-BR8), marts.py                     -> fact rows, mart
     # 3. test      src/quality/tests.py                              -> quarantine, row accounting
     # 4. load      src/load/load.py                                  -> DuckDB warehouse
     # 5. watermark saved only after a successful load (watermark.save)
-    log.info("pipeline done: transform, test and load stages not implemented yet")
+    log.info("pipeline done: test and load stages not implemented yet")
     return 0
 
 

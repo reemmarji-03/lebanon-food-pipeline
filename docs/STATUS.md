@@ -3,14 +3,14 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Nov 23, 2026 by Reem · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Nov 25, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
 
 ## Milestones
 
 | Milestone | Target | State |
 | --- | --- | --- |
 | 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | Done: `python run_pipeline.py` runs all four extractors and logs to `logs/` |
-| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions done) |
+| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions, staging done) |
 | 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Not started |
 
 ## Done
@@ -32,17 +32,51 @@ then tells the other person it is their turn.
 | Basket decision (chain-linked, D2/BR4) and `config/basket.yml` | Karim | `docs/profile-sources` |
 | Seeds: `units.csv`, `map_commodity.csv`, `map_market.csv`, `map_ipc_area.csv`, `crisis_events.csv`, checked against the real raw files; 7 consistency tests (`tests/test_seeds.py`) | Karim | `feat/seeds` |
 | Dimension loads (`load.load_dimensions`): `dim_date`, `dim_commodity`, `dim_geography` from the seeds, rebuilt with `CREATE OR REPLACE` in one transaction, 9 unit tests | Reem | `feat/load-dims` |
+| Staging: `stg_rtp_fx`, `stg_worldbank`, `stg_wfp`, `stg_ipc` (`src/transform/`), latest-raw finder (`raw.py`), rules BR1-BR3, transform stage in `run_pipeline.py`; 16 unit tests | Karim | `feat/staging` |
 
 ## Ready next (dependencies already met)
 
 Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
-1. Staging models (`src/transform/`): WFP prices -> `stg_price` (join `map_commodity` + `units` for price per
-   std unit, `map_market` for district/governorate, RTP rate for USD); HAPI -> `stg_ipc` (join `map_ipc_area` on
-   **(code, name)**). Then rules BR1-BR8 and data tests T1-T15.
-2. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
-3. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-4. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+1. Data tests T1-T15 and quarantine (`src/quality/tests.py`, `quarantine.py`) on the staging tables; see
+   "Staging tables" below for which column each test reads.
+2. Rules BR4-BR8 (`src/transform/rules.py`): chain-linked basket index from `stg_wfp`, Phase 3+ share and
+   roll-up from `stg_ipc`.
+3. Fact loads (`load.load_facts`): `fact_price` (median per month, D7), `fact_food_insecurity`, `dim_ipc_analysis`
+   and `ind_year` (= `stg_worldbank` as is, via `load.replace_table`).
+4. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
+5. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+6. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+
+## Staging tables (Nov 25, `src/transform/`)
+
+Built by `staging.build_all(con, watermarks)` into `data/warehouse.duckdb`, rebuilt every run, in this order:
+
+| Table | Rows (Nov 25 data) | Grain | Notes |
+| --- | --- | --- | --- |
+| `stg_rtp_fx` | 176 | month | `fx_rate` = RTP "Market Average" row; `rate_source` = `median_of_markets` if that row is missing (never so far). Jan 2012 to Aug 2026 |
+| `stg_worldbank` | 66 | year | Same columns as `ind_year`; `cpi_index_2019` chains inflation both ways from 2019 = 100 (2023: about 4,100) |
+| `stg_wfp` | 40,702 | raw row | Every raw row except the HXL row; `natural_key` = `M<id>\|<commodity_key>\|YYYY-MM`; BR1 `price_lbp_std`, BR2 `price_usd_std`, BR3 `is_observed`; `raw_line` = line in the CSV |
+| `stg_ipc` | 1,721 | area x analysis x phase | `natural_key` = `code\|name\|period_start\|type\|phase`; `population_analysed` from the area's `all` row; `is_duplicate` for T14 |
+
+- `stg_wfp.exclude_reason` is set only for rows that must not reach the fact **by design**: `not_observed` (76,
+  WFP's exchange-rate rows), `commodity_excluded`, `unmapped_commodity`, `unknown_unit`, `unmapped_market` (0 each
+  today). NULL = candidate (40,626). The data tests own the rest: T2 reads NULLs in `date_key`, `price_raw`,
+  `commodity_key`, `geo_key`; T4 reads `price_lbp_std`; T8 reads `price_usd_std IS NULL` (0 today); every
+  `exclude_reason` row should be logged or quarantined so rows in = loaded + quarantined.
+- `stg_ipc.map_action`: `include` 1,609 rows (1,462 district, 56 merged-in-governorate, 91 national),
+  `quarantine` 112 (Rachaya & Hasbaya, Group 1-7, reason in `map_reason`), `unmapped` 0 (T15 if any appear).
+- **T9 will warn on almost every row from 2020 to 2023, and that is expected.** WFP's `usdprice` uses the
+  *official* rate: implied rate about 1,505 through 2022 and 15,000 in 2023, against RTP's 5,400 to 89,700. Our
+  USD price is about 5 % of WFP's in 2022; the two agree within 1 % before 2019 and from mid-2024. Suggest T9 only
+  compares years where official and market rates agree (<= 2018, >= 2024) and logs the 2019-2023 gap as a count.
+  This is the evidence for D5 in the report.
+- **Merged IPC areas collide on the fact key:** `El Koura & El Batroun` and `Zgharta & Bcharre` both map to `LB5`,
+  so `fact_food_insecurity` needs their rows **summed per (analysis, LB5, phase)** before the upsert, and the
+  fraction recomputed as population / population analysed. A governorate built from merged parts covers only
+  those districts: label it as partial, or roll the governorate up from all its parts (BR6).
+- Incremental: `build_all(con, {"wfp": "YYYY-MM"})` stages WFP only from the watermark minus 3 months; `--full`
+  or no watermark stages everything. Nothing saves the WFP watermark yet.
 
 ## Seeds (Nov 22, `seeds/`)
 
@@ -79,6 +113,9 @@ price indices do when a basket changes. Settings in `config/basket.yml`:
   logs to the console and to `logs/pipeline_<UTC time>.log`, and prints a per-source summary. A failing source
   does not stop the others, but the run exits with status 1 and stops before transform. Transform, test and
   load are still placeholders at the end of `main()`.
+- After extraction the pipeline runs the transform stage (`run_pipeline.run_transform`): applies the schema and
+  rebuilds the four `stg_*` tables; a transform error exits 1. `python -m src.transform.staging` runs only that
+  stage on the raw files already on disk (no network), which is the quickest way to test staging changes.
 
 - `python -m src.extract.wfp` downloads the WFP prices and markets CSVs to `data/raw/wfp/<date>/` and
   adds two manifest lines. A second run skips both files unless HDX reports a new `last_modified`

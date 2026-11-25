@@ -22,6 +22,7 @@ def fakes(tmp_path, monkeypatch):
     monkeypatch.setattr(rtp_fx, "extract", fake("rtp_fx", 20))
     monkeypatch.setattr(worldbank, "extract", fake("worldbank", 30))
     monkeypatch.setattr(hapi_ipc, "extract", fake("hapi_ipc", 40))
+    monkeypatch.setattr(run_pipeline, "run_transform", lambda full=False: {"stg_wfp": 1})
     return {"calls": calls, "monkeypatch": monkeypatch}
 
 
