@@ -66,6 +66,27 @@ def test_rtp_national_rate_with_market_median_fallback():
     assert out["rate_source"].tolist() == ["market_average", "median_of_markets"]
 
 
+
+def test_rtp_since_keeps_only_the_overlap_window(tmp_path):
+    rel = "data/raw/rtp/d/currency_100000Z.csv"
+    (tmp_path / rel).parent.mkdir(parents=True)
+    pd.DataFrame({"DATES": ["2023-01-01", "2023-02-01", "2023-03-01"], "mkt_name": ["Market Average"] * 3,
+                  "exchange_rate_unofficial": ["50000", "60000", "70000"]}).to_csv(tmp_path / rel, index=False)
+    manifest = tmp_path / "manifest.csv"
+    pd.DataFrame([{"source": "rtp", "url": "u", "retrieved_at_utc": "2026-11-25T10:00:00+00:00", "records": 3,
+                   "bytes": 1, "sha256": "x", "file": rel}]).to_csv(manifest, index=False)
+    con = duckdb.connect(":memory:")
+    assert stg_rtp_fx.build(con, manifest, tmp_path, since=pd.Period("2023-02", freq="M")) == 2
+    assert stg_rtp_fx.build(con, manifest, tmp_path) == 3
+
+
+def test_rtp_window_never_starts_after_wfp():
+    p = lambda m: pd.Period(m, freq="M")
+    assert staging.earliest(p("2026-05"), p("2026-02")) == p("2026-02")
+    assert staging.earliest(p("2026-01"), p("2026-05")) == p("2026-01")      # WFP months still get a rate
+    assert staging.earliest(None, p("2026-05")) is None                     # no WFP watermark: stage all
+    assert staging.earliest(p("2026-05"), None) is None
+
 # ---------------------------------------------------------------- World Bank
 
 def test_cpi_index_chains_both_ways_and_stops_at_a_gap():

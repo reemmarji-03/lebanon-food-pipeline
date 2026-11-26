@@ -96,7 +96,7 @@ python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\
 pip install -r requirements.txt
 cp .env.example .env                                     # fill in CONTACT_EMAIL and HAPI_APP_IDENTIFIER
 
-python run_pipeline.py            # incremental run (stages being implemented)
+python run_pipeline.py            # incremental run
 python run_pipeline.py --full     # full extraction
 python dashboard/app.py           # dashboard (being implemented)
 pytest                            # unit tests
@@ -113,8 +113,8 @@ run. `--full` ignores that state and fetches everything again.
 
 | Source | Incremental run (default) | `--full` |
 | --- | --- | --- |
-| WFP prices and markets, RTP exchange rate | Skips the download when HDX reports the same `last_modified` date as last time (kept in `data/state/hdx_last_modified.json`); the run reports 0 records | Always downloads the files |
-| HAPI IPC | Asks only for analyses starting on or after the saved watermark (`data/state/watermarks.json`); everything if none is saved yet | Fetches every analysis |
+| WFP prices and markets, RTP exchange rate | Skips the download when HDX reports the same `last_modified` date as last time (kept in `data/state/hdx_last_modified.json`); the run reports 0 records. Staging keeps only the months from the saved watermark minus 3 (`data/state/watermarks.json`); older months stay in the warehouse | Always downloads the files and stages every month |
+| HAPI IPC | Asks only for analyses starting on or after the saved watermark (the latest *current* analysis loaded); everything if none is saved yet | Fetches every analysis |
 | World Bank | Always a full reload (two small indicators) | Same |
 
 A run that reports **0 records for WFP or RTP is normal**: the source has not been updated since the

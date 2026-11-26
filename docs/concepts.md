@@ -67,7 +67,7 @@ Each page is saved as its own raw file, so a crash halfway through loses nothing
 
 **Full vs incremental.** A full extraction pulls everything every run: simple, but slow and wasteful as data grows. An incremental extraction pulls only what is new since last time.
 
-**The watermark (high-water mark).** The largest value seen last run, stored in `data/watermark.json`: the latest month for WFP and RTP, the latest analysis start date for IPC. The next run asks only for records after it.
+**The watermark (high-water mark).** The largest value seen last run, stored in `data/state/watermarks.json`: the latest month for WFP and RTP, the latest *current* analysis start date for IPC (projections start months ahead, so they are left out). The next run asks only for records after it.
 
 **The overlap window.** We deliberately go back a little before the watermark: 3 months for WFP and RTP, because WFP revises recent months. Re-reading a few rows is safe only because loading is idempotent (section 8); missing a revised month would be a silent error.
 

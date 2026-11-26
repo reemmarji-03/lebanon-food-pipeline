@@ -48,10 +48,13 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
     })
 
 
-def build(con, manifest=None, root=None) -> int:
+def build(con, manifest=None, root=None, since: pd.Period | None = None) -> int:
+    """Stage the rates; with `since`, only months from `since` on (incremental run), else every month."""
     path = raw.latest_file(SOURCE, STEM, manifest, root)
     df = pd.read_csv(path, dtype=str, keep_default_na=False)
     out = transform(df)
+    if since is not None:
+        out = out[out["month_start"] >= since.start_time.date()].reset_index(drop=True)
     n_fallback = int((out["rate_source"] != "market_average").sum())
     log.info("%s: %d raw rows -> %d months (%d use the market median)", TABLE, len(df), len(out), n_fallback)
     return raw.write_staging(con, TABLE, out)

@@ -27,15 +27,24 @@ def overlap_months(source: str, config_path=None) -> int:
     return int(config.get("overlap_months", {}).get(source, 0))
 
 
+def earliest(wfp_since, fx_since):
+    """First month of exchange rates to stage. Every staged WFP month needs its rate (BR2, T8), so RTP
+    never starts after WFP; None (stage everything) wins over any month."""
+    if wfp_since is None or fx_since is None:
+        return None
+    return min(wfp_since, fx_since)
+
+
 def build_all(con, watermarks: dict | None = None, manifest=None, root=None, seeds_dir=None) -> dict[str, int]:
-    """Build the four staging tables. `watermarks` ({source: 'YYYY-MM...'}) limits WFP to the
-    months from its watermark minus the overlap; omit it (or pass {}) to stage everything.
+    """Build the four staging tables. `watermarks` ({source: 'YYYY-MM...'}) limits WFP and RTP to the
+    months from their watermark minus the overlap; omit it (or pass {}) to stage everything.
     Returns {table: rows}.
     """
     watermarks = watermarks or {}
     since = raw.months_from(watermarks.get("wfp"), overlap_months("wfp"))
+    since_fx = earliest(since, raw.months_from(watermarks.get("rtp_fx"), overlap_months("rtp_fx")))
     counts = {
-        stg_rtp_fx.TABLE: stg_rtp_fx.build(con, manifest, root),
+        stg_rtp_fx.TABLE: stg_rtp_fx.build(con, manifest, root, since_fx),
         stg_worldbank.TABLE: stg_worldbank.build(con, manifest, root),
         stg_wfp.TABLE: stg_wfp.build(con, manifest, root, seeds_dir, since),
         stg_ipc.TABLE: stg_ipc.build(con, manifest, root, seeds_dir),

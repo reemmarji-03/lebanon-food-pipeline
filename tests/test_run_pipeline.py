@@ -26,7 +26,50 @@ def fakes(tmp_path, monkeypatch):
     monkeypatch.setattr(run_pipeline, "run_transform", lambda full=False: {"stg_wfp": 1})
     monkeypatch.setattr(run_pipeline, "run_tests", lambda run_id: {"results": [], "stop": False, "accounting": {}})
     monkeypatch.setattr(run_pipeline, "run_load", lambda run_id: {"dimensions": {}, "facts": {}})
+
+    def fake_watermark():
+        calls.append(("watermark",))
+        return {}
+    monkeypatch.setattr(run_pipeline, "run_watermark", fake_watermark)
     return {"calls": calls, "monkeypatch": monkeypatch}
+
+
+@pytest.fixture
+def logs(tmp_path, monkeypatch):
+    monkeypatch.setattr(common, "ROOT", tmp_path)
+    monkeypatch.setattr(common, "LOGS", tmp_path / "logs")
+    root = logging.getLogger()
+    before = list(root.handlers)
+    yield
+    for h in root.handlers[len(before):]:
+        h.close()
+        root.removeHandler(h)
+
+
+def test_watermark_saved_after_a_successful_load(fakes, logs):
+    assert run_pipeline.main([]) == 0
+    assert fakes["calls"][-1] == ("watermark",)
+
+
+def test_failed_load_leaves_watermarks_untouched(fakes, logs, monkeypatch):
+    def failing_load(run_id):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(run_pipeline, "run_load", failing_load)
+    assert run_pipeline.main([]) == 1
+    assert ("watermark",) not in fakes["calls"]
+
+
+def test_run_watermark_reads_the_warehouse(tmp_path, monkeypatch):
+    monkeypatch.setattr(common, "DATA", tmp_path / "data")
+    monkeypatch.setattr(common, "WAREHOUSE", tmp_path / "w.duckdb")
+    con = load.connect()
+    load.apply_schema(con)
+    con.execute("""INSERT INTO fact_price (date_key, commodity_key, geo_key, price_lbp_std, fx_rate_used, n_obs,
+                   run_id) VALUES (202608, 'rice', 'M1', 10, 10, 1, 'r')""")
+    con.close()
+    assert run_pipeline.run_watermark() == {"wfp": "2026-08", "rtp_fx": "2026-08"}
+    assert watermark.read("wfp") == "2026-08"
 
 
 def test_fact_check_failure_exits_1(fakes, tmp_path, monkeypatch):
