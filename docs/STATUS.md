@@ -3,14 +3,14 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Nov 25, 2026 by Reem · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Nov 26, 2026 by Reem · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
 
 ## Milestones
 
 | Milestone | Target | State |
 | --- | --- | --- |
 | 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | Done: `python run_pipeline.py` runs all four extractors and logs to `logs/` |
-| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions, staging, data tests, both facts done; watermark, run_log, idempotency test left) |
+| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions, staging, data tests, both facts, watermarks done; run_log, idempotency test, BR4-BR8 and mart left) |
 | 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Not started |
 
 ## Done
@@ -34,21 +34,47 @@ then tells the other person it is their turn.
 | Dimension loads (`load.load_dimensions`): `dim_date`, `dim_commodity`, `dim_geography` from the seeds, rebuilt with `CREATE OR REPLACE` in one transaction, 9 unit tests | Reem | `feat/load-dims` |
 | Staging: `stg_rtp_fx`, `stg_worldbank`, `stg_wfp`, `stg_ipc` (`src/transform/`), latest-raw finder (`raw.py`), rules BR1-BR3, transform stage in `run_pipeline.py`; 16 unit tests | Karim | `feat/staging`, PR #13 |
 | Data tests T1-T15 and quarantine (`src/quality/tests.py`, `quarantine.py`): `run_all` after staging (quarantine + `valid_wfp` / `valid_ipc`), `check_facts` for T1/T5/T15; test stage in `run_pipeline.py`; 9 unit tests | Karim | `feat/data-tests` |
-| Fact loads: `fact_price`, `fact_food_insecurity`, `dim_ipc_analysis`, `ind_year` (`load.load_facts`, `load.upsert_changed`), load stage in `run_pipeline.py`, 17 unit tests | Reem | `feat/load-facts` |
+| Fact loads: `fact_price`, `fact_food_insecurity`, `dim_ipc_analysis`, `ind_year` (`load.load_facts`, `load.upsert_changed`), load stage in `run_pipeline.py`, 17 unit tests | Reem | `feat/load-facts`, PR #15 |
+| Watermarks saved after a successful load (`watermark.loaded_values` / `advance`, stage 5 in `run_pipeline.py`); RTP staged from its own overlap window; 8 unit tests | Reem | `feat/watermark` |
 
 ## Ready next (dependencies already met)
 
 Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
-1. Rules BR4-BR8 (`src/transform/rules.py`): chain-linked basket index from **`valid_wfp`**, Phase 3+ share and
-   roll-up from **`valid_ipc`** (the rows that passed the data tests, not `stg_*`).
-2. `feat/watermark` (Reem): save each source's watermark after its load succeeds (latest `date_key` for WFP/RTP,
-   latest IPC `period_start` for HAPI); then `feat/pipeline-full`: `run_log` row and the idempotency test.
+1. Rules BR4-BR8 (`src/transform/rules.py`) and the mart: chain-linked basket index and Phase 3+ share.
+   **Read `fact_price` and `fact_food_insecurity`, not `valid_wfp` / `valid_ipc`:** since watermarks exist, an
+   incremental run stages only the overlap window (612 WFP rows, May-Aug 2026), so `valid_*` no longer hold the
+   history the Jan 2019 base and the Oct 2022 link need. The facts always hold every month loaded.
+2. `feat/pipeline-full` (Reem): one `run_log` row per run (with per-stage status for the pipeline monitor), then
+   `test/idempotency`.
 3. `fix/http-202`: HDX answers our client with **HTTP 202 and an empty body** since Nov 25 (see handoff notes);
    `common.get` treats it as success and the extractors crash on JSON parsing.
 4. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
 5. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
 6. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+
+## Watermarks (Nov 26, `src/extract/watermark.py`)
+
+- Stage 5 of `run_pipeline.py` (`run_watermark`), reached only if extract, staging, tests and load all succeeded;
+  a failure anywhere earlier returns before it, so the watermark never moves past data that was not loaded.
+- Values are **read back from the warehouse** after the load (`watermark.loaded_values`), not from the raw files:
+  `wfp` = latest month in `fact_price`; `rtp_fx` = latest month whose market rate was used in `fact_price`;
+  `hapi_ipc` = latest **current** analysis `period_start` in `dim_ipc_analysis`. `advance` never moves one backwards.
+- **Refinement of the plan's "watermark on analysis start" (decided Nov 26):** projections are left out of the
+  HAPI watermark. A projection starts months ahead (today Mar 2027); with it as the watermark, the next current
+  analysis (starting before Mar 2027) would never be fetched. Asking from the latest current start re-reads that
+  analysis and its projection each run, which also picks up IPC revisions (D15, upsert).
+- RTP now has its own overlap window: `stg_rtp_fx` keeps months from min(WFP window, RTP window), so every staged
+  WFP month still has its rate (T8). `staging.earliest` decides; no watermark means stage everything.
+- World Bank has no watermark (always a full reload, 2 indicators).
+- Real data (Nov 26, offline on the Nov 22 raw files): full run saved `wfp 2026-08`, `rtp_fx 2026-08`,
+  `hapi_ipc 2026-09-01`; the incremental run then staged 612 WFP rows and 4 months of rates (May-Aug 2026), loaded
+  608 candidates, 0 changed, and kept all 40,618 `fact_price` rows. `--full` ignores the watermarks as before.
+- On an incremental run T6 warns that `beef_canned`, `cheese_picon`, `lentils_red` have no WFP rows **in the
+  window**: expected (warn only), not a mapping problem.
+- Known gap: `stg_ipc.transform([])` crashes on an empty HAPI pull. It cannot happen with this watermark (the
+  latest current analysis is always returned), but an empty pull would fail the run before any watermark moved.
+- Your `data/state/watermarks.json` now exists, so your next `python run_pipeline.py` is incremental.
 
 ## Fact loads (Nov 25, `src/load/load.py`)
 

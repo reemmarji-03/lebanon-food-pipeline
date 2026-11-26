@@ -86,7 +86,8 @@ def run_extract(full: bool = False, sources: list[str] | None = None) -> dict[st
 def run_transform(full: bool = False) -> dict[str, int]:
     """Stage 2: rebuild the stg_* tables in the warehouse from the latest raw files.
 
-    Incremental runs pass the saved watermarks so WFP stages only its overlap window; --full stages all.
+    Incremental runs pass the saved watermarks so WFP and RTP stage only their overlap window; --full
+    stages all.
     """
     con = load.connect()
     try:
@@ -119,6 +120,17 @@ def run_load(run_id: str) -> dict:
         return {"dimensions": dims, "facts": load.load_facts(con, run_id)}
     finally:
         con.close()
+
+
+def run_watermark() -> dict[str, str]:
+    """Stage 5: move each source's watermark up to what the load just wrote. Called only after run_load
+    returned without error, so a failed run never moves a watermark (concepts, section 4)."""
+    con = load.connect()
+    try:
+        values = watermark.loaded_values(con)
+    finally:
+        con.close()
+    return watermark.advance(values)
 
 
 def summarise(results: dict[str, dict]) -> str:
@@ -177,8 +189,14 @@ def main(argv: list[str] | None = None) -> int:
         log.info("%s: %d candidates -> %d inserted, %d updated, %d unchanged",
                  table, c["candidates"], c["inserted"], c["updated"], c["unchanged"])
 
-    # still to come: fact_food_insecurity and dim_ipc_analysis (feat/load-fact-ipc), BR4-BR8 and the mart,
-    # watermark saved only after a successful load (feat/watermark), run_log row (feat/pipeline-full)
+    try:
+        saved = run_watermark()
+    except Exception:
+        log.exception("watermark not saved: data is loaded, the next run re-reads a longer window")
+        return 1
+    log.info("watermarks: %s", ", ".join(f"{s} {v}" for s, v in sorted(saved.items())))
+
+    # still to come: BR4-BR8 and the mart (Karim), run_log row (feat/pipeline-full)
     log.info("pipeline done")
     return 0
 
