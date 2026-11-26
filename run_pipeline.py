@@ -1,17 +1,20 @@
-"""One command for the whole pipeline: extract -> transform -> test -> load.
+"""One command for the whole pipeline: extract -> staging -> tests -> load -> watermark.
 
 Usage:
     python run_pipeline.py            incremental run (watermarks + overlap windows)
     python run_pipeline.py --full     full extraction of every source
 
-Every run writes a log file to logs/ (and, once loading exists, one row to run_log:
-start, end, status, rows extracted, loaded, quarantined).
+Stages, in order; the run stops at the first one that fails and exits with status 1:
+    1 extract    src/extract/*: every source runs even if an earlier one failed (raw files already saved
+                 are useful on their own), but any failure stops the run before staging
+    2 staging    src/transform/staging.py: stg_* tables
+    3 tests      src/quality/tests.py: quarantine, valid_wfp / valid_ipc; a failed stop test stops the run
+    4 load       src/load/load.py: dimensions, ind_year, both facts (fact stop tests T1, T5, T15)
+    5 watermark  src/extract/watermark.py: reached only when 1-4 succeeded
 
-Implemented so far: stage 1, extract; stage 2, staging (src/transform/staging.py); stage 3, data tests
-(src/quality/tests.py), which stop the run before loading when a stop-severity test fails; stage 4, load
-(dimensions, ind_year, fact_price; src/load/load.py). Each source runs even if an earlier one failed, because raw
-files already saved are useful on their own; the run then exits with status 1 so nothing downstream
-(and no watermark) runs on incomplete data.
+Every run writes logs/pipeline_<run_id>.log, one run_log row (start, end, status, rows extracted, loaded,
+quarantined, error) and one run_stage row per stage reached (src/load/run_log.py).
+Row accounting: rows staged = rows loaded + rows quarantined, checked by the tests stage and stored in run_log.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from pathlib import Path
 
 from src.extract import common, hapi_ipc, rtp_fx, watermark, wfp, worldbank
 from src.load import load
+from src.load.run_log import RunTracker, error_text
 from src.quality import tests
 from src.transform import staging
 
@@ -141,63 +145,94 @@ def summarise(results: dict[str, dict]) -> str:
     return "\n".join(["Extract summary:", *lines, f"  {'total':<10} {'':<7} {total:>7} records"])
 
 
+class StageFailed(RuntimeError):
+    """A stage finished but its result means the run must stop (failed extract, failed stop test)."""
+
+
+def run_stages(tracker: RunTracker, run_id: str, full: bool, totals: dict[str, int]) -> None:
+    """Run stages 1-5 in order, each recorded in run_stage. Raises at the first stage that fails.
+
+    Fills `totals` with the run_log counts as they become known (rows_extracted, rows_loaded,
+    rows_quarantined), so a failed run still records what it got through.
+    """
+
+    with tracker.stage("extract") as st:
+        results = run_extract(full=full)
+        log.info("\n%s", summarise(results))
+        totals["rows_extracted"] = st.rows = sum(r["records"] for r in results.values())
+        st.detail = ", ".join(f"{s} {r['records'] if r['status'] == 'ok' else 'failed'}" for s, r in results.items())
+        failed = [s for s, r in results.items() if r["status"] == "failed"]
+        if failed:
+            raise StageFailed(f"extract failed for {', '.join(failed)}: "
+                              + "; ".join(results[s]["error"] for s in failed))
+
+    with tracker.stage("staging") as st:
+        counts = run_transform(full=full)
+        st.rows = sum(counts.values())
+        st.detail = ", ".join(f"{t} {n}" for t, n in counts.items())
+        log.info("staging: %s", st.detail)
+
+    with tracker.stage("tests") as st:
+        checked = run_tests(run_id)
+        acc = checked["accounting"]
+        for source, a in acc.items():
+            log.info("%s: %d rows in = %d passed + %d quarantined", source, a["rows_in"], a["rows_passed"],
+                     a["rows_quarantined"])
+        totals["rows_loaded"] = sum(a["rows_passed"] for a in acc.values())
+        totals["rows_quarantined"] = sum(a["rows_quarantined"] for a in acc.values())
+        st.rows = sum(a["rows_in"] for a in acc.values())
+        if st.rows != totals["rows_loaded"] + totals["rows_quarantined"]:
+            raise StageFailed(f"row accounting broken: {st.rows} in != {totals['rows_loaded']} passed + "
+                              f"{totals['rows_quarantined']} quarantined")
+        st.detail = f"{totals['rows_loaded']} passed, {totals['rows_quarantined']} quarantined"
+        if checked["stop"]:
+            failed = [r.test_id for r in checked["results"] if r.severity == tests.STOP and not r.passed]
+            raise StageFailed(f"stop-severity test failed ({', '.join(failed)}): nothing loaded")
+
+    with tracker.stage("load") as st:
+        loaded = run_load(run_id)
+        log.info("dimensions: %s", ", ".join(f"{t} {n}" for t, n in loaded["dimensions"].items()))
+        for table, c in loaded["facts"].items():
+            log.info("%s: %d candidates -> %d inserted, %d updated, %d unchanged",
+                     table, c["candidates"], c["inserted"], c["updated"], c["unchanged"])
+        st.rows = sum(c["inserted"] + c["updated"] for c in loaded["facts"].values())    # rows written
+        st.detail = "; ".join(f"{t} +{c['inserted']} ~{c['updated']} ={c['unchanged']}"
+                              for t, c in loaded["facts"].items())
+
+    with tracker.stage("watermark") as st:
+        saved = run_watermark()
+        st.rows = len(saved)
+        st.detail = ", ".join(f"{s} {v}" for s, v in sorted(saved.items()))
+        log.info("watermarks: %s", st.detail)
+
+    # still to come: BR4-BR8 and the mart (Karim) as a stage between load and watermark
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Lebanese food price pipeline")
     parser.add_argument("--full", action="store_true", help="full extraction instead of incremental")
     args = parser.parse_args(argv)
     log_path = setup_logging()
-    run_id = log_path.stem.removeprefix("pipeline_")     # same id as the log file and run_log (D: run_id)
+    run_id = log_path.stem.removeprefix("pipeline_")     # same id as the log file, run_log and run_stage
     log.info("pipeline start (full=%s), log file %s", args.full, log_path.relative_to(common.ROOT))
 
-    results = run_extract(full=args.full)
-    log.info("\n%s", summarise(results))
-    failed = [s for s, r in results.items() if r["status"] == "failed"]
-    if failed:
-        log.error("extract failed for %s: stopping before transform", ", ".join(failed))
-        return 1
-
+    tracker = RunTracker(run_id, args.full)
+    tracker.start()
+    totals: dict[str, int] = {}
     try:
-        counts = run_transform(full=args.full)
-    except Exception:
-        log.exception("transform failed: stopping before tests and load")
+        run_stages(tracker, run_id, args.full, totals)
+    except (StageFailed, load.FactCheckFailed) as exc:
+        log.error("run failed: %s", exc)
+        tracker.finish("failed", **totals, error=error_text(exc))
         return 1
-    log.info("staging: %s", ", ".join(f"{t} {n}" for t, n in counts.items()))
-
-    try:
-        checked = run_tests(run_id)
-    except Exception:
-        log.exception("data tests failed to run: stopping before load")
+    except BaseException as exc:      # also Ctrl+C: the run must not stay 'running' in run_log
+        log.exception("run failed")
+        tracker.finish("failed", **totals, error=error_text(exc))
+        if not isinstance(exc, Exception):
+            raise
         return 1
-    for source, a in checked["accounting"].items():
-        log.info("%s: %d rows in = %d passed + %d quarantined", source, a["rows_in"], a["rows_passed"],
-                 a["rows_quarantined"])
-    if checked["stop"]:
-        failed = [r.test_id for r in checked["results"] if r.severity == tests.STOP and not r.passed]
-        log.error("stop-severity test failed (%s): nothing loaded", ", ".join(failed))
-        return 1
-
-    try:
-        loaded = run_load(run_id)
-    except load.FactCheckFailed as exc:
-        log.error("stop-severity fact test failed (%s): facts not written", exc)
-        return 1
-    except Exception:
-        log.exception("load failed")
-        return 1
-    log.info("dimensions: %s", ", ".join(f"{t} {n}" for t, n in loaded["dimensions"].items()))
-    for table, c in loaded["facts"].items():
-        log.info("%s: %d candidates -> %d inserted, %d updated, %d unchanged",
-                 table, c["candidates"], c["inserted"], c["updated"], c["unchanged"])
-
-    try:
-        saved = run_watermark()
-    except Exception:
-        log.exception("watermark not saved: data is loaded, the next run re-reads a longer window")
-        return 1
-    log.info("watermarks: %s", ", ".join(f"{s} {v}" for s, v in sorted(saved.items())))
-
-    # still to come: BR4-BR8 and the mart (Karim), run_log row (feat/pipeline-full)
-    log.info("pipeline done")
+    tracker.finish("success", **totals)
+    log.info("pipeline done: %s", ", ".join(f"{k} {v}" for k, v in totals.items()))
     return 0
 
 

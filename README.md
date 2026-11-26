@@ -126,8 +126,13 @@ source may have changed without HDX updating its date, or to rebuild everything 
 demo. Deleting raw files alone does not trigger a new download, because the skip decision reads the state
 files, not `data/raw/`.
 
-Every run logs to the console and to `logs/pipeline_<UTC time>.log`, ending with a per-source summary.
-If a source fails, the others still run, but the pipeline exits with status 1 and stops before the
-later stages.
+Every run logs to the console and to `logs/pipeline_<UTC time>.log`, and records itself in the warehouse:
+one `run_log` row (start, end, status, rows extracted, loaded and quarantined, error) and one `run_stage` row
+per stage (extract, staging, tests, load, watermark). If a source fails, the others still run, but the
+pipeline exits with status 1 and stops before the later stages; watermarks move only after a successful load.
+
+```sql
+SELECT run_id, status, rows_extracted, rows_loaded, rows_quarantined, error FROM run_log ORDER BY run_id DESC;
+```
 
 

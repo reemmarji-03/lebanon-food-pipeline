@@ -10,7 +10,7 @@ then tells the other person it is their turn.
 | Milestone | Target | State |
 | --- | --- | --- |
 | 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | Done: `python run_pipeline.py` runs all four extractors and logs to `logs/` |
-| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions, staging, data tests, both facts, watermarks done; run_log, idempotency test, BR4-BR8 and mart left) |
+| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions, staging, data tests, both facts, watermarks, run_log done; idempotency test, BR4-BR8 and mart left) |
 | 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Not started |
 
 ## Done
@@ -35,7 +35,8 @@ then tells the other person it is their turn.
 | Staging: `stg_rtp_fx`, `stg_worldbank`, `stg_wfp`, `stg_ipc` (`src/transform/`), latest-raw finder (`raw.py`), rules BR1-BR3, transform stage in `run_pipeline.py`; 16 unit tests | Karim | `feat/staging`, PR #13 |
 | Data tests T1-T15 and quarantine (`src/quality/tests.py`, `quarantine.py`): `run_all` after staging (quarantine + `valid_wfp` / `valid_ipc`), `check_facts` for T1/T5/T15; test stage in `run_pipeline.py`; 9 unit tests | Karim | `feat/data-tests` |
 | Fact loads: `fact_price`, `fact_food_insecurity`, `dim_ipc_analysis`, `ind_year` (`load.load_facts`, `load.upsert_changed`), load stage in `run_pipeline.py`, 17 unit tests | Reem | `feat/load-facts`, PR #15 |
-| Watermarks saved after a successful load (`watermark.loaded_values` / `advance`, stage 5 in `run_pipeline.py`); RTP staged from its own overlap window; 8 unit tests | Reem | `feat/watermark` |
+| Watermarks saved after a successful load (`watermark.loaded_values` / `advance`, stage 5 in `run_pipeline.py`); RTP staged from its own overlap window; 8 unit tests | Reem | `feat/watermark`, PR #16 |
+| Full pipeline: five recorded stages, row accounting, `run_log` row per run and new `run_stage` table (`src/load/run_log.py`), 7 unit tests | Reem | `feat/pipeline-full` |
 
 ## Ready next (dependencies already met)
 
@@ -45,13 +46,38 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
    **Read `fact_price` and `fact_food_insecurity`, not `valid_wfp` / `valid_ipc`:** since watermarks exist, an
    incremental run stages only the overlap window (612 WFP rows, May-Aug 2026), so `valid_*` no longer hold the
    history the Jan 2019 base and the Oct 2022 link need. The facts always hold every month loaded.
-2. `feat/pipeline-full` (Reem): one `run_log` row per run (with per-stage status for the pipeline monitor), then
-   `test/idempotency`.
-3. `fix/http-202`: HDX answers our client with **HTTP 202 and an empty body** since Nov 25 (see handoff notes);
-   `common.get` treats it as success and the extractors crash on JSON parsing.
+   **District IPC data ends with the Apr 2025 analysis** (see "Full pipeline" below): chart 3 and the mart can
+   only cover Sep 2022 - Apr 2025; chart 4 (national) runs to the Mar 2027 projection.
+2. `test/idempotency` (Reem): run the pipeline twice, compare row counts and table checksums. Milestone 2.
+3. `fix/http-202`: HDX answered our client with **HTTP 202 and an empty body** on Nov 25 (see handoff notes). It
+   worked again on Nov 26, but `common.get` still treats a 202 as success; retry it, then fail with a clear message.
 4. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
 5. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
 6. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+
+## Full pipeline (Nov 26, `run_pipeline.py`, `src/load/run_log.py`)
+
+- `python run_pipeline.py` runs five stages in order (extract, staging, tests, load, watermark) and stops at the
+  first failure with exit code 1. The mart goes in as a stage between load and watermark (`run_stages`).
+- **`run_log`**: one row per run, written as `running` at the start and finished as `success` or `failed` with
+  `rows_extracted` (records downloaded this run; 0 when HDX was unchanged), `rows_loaded` (staged rows that passed
+  the tests and went to the fact load), `rows_quarantined`, and `error` (`Type: message`). A run interrupted with
+  Ctrl+C is marked `failed`, not left `running`.
+- **New table `run_stage` (addition to the plan's schema, decided Nov 26):** one row per stage reached, with status,
+  start/end, a row count and a one-line `detail` (or the error). The Health tab and the planned pipeline monitor read
+  it to show progress and where a run failed. Stages not reached have no row.
+- Row accounting: the tests stage checks rows staged = rows passed + rows quarantined and fails the run if not.
+- `RunTracker` opens a short connection per write (DuckDB has one writer at a time) and never breaks the run: a
+  failed bookkeeping write is only a warning.
+- Tests: `tests/test_run_pipeline.py` now points `common.WAREHOUSE` at a temporary file. Before that fix, two test
+  rows reached the real `run_log`; they were deleted.
+- **First real end-to-end run (Nov 26, `20261126T102959Z`): success.** HDX answered normally again. WFP and RTP
+  skipped (unchanged on HDX), World Bank 132 records, HAPI 112 records (only analyses from the 2026-09-01 watermark);
+  staged 794, 622 passed + 102 quarantined; facts 0 written, 622 unchanged; watermarks unchanged.
+- **Finding for the mart and the report:** HAPI gives district-level IPC only up to the Apr 2025 analysis (26
+  districts until Dec 2024; 16 districts + 3 merged governorate rows in Apr 2025). From the Nov 2025 analysis on,
+  Lebanon is reported as "Group 1" to "Group 7" with no district list, so those rows are quarantined (T15, D12) and
+  only the national rows load.
 
 ## Watermarks (Nov 26, `src/extract/watermark.py`)
 
