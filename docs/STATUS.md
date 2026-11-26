@@ -10,7 +10,7 @@ then tells the other person it is their turn.
 | Milestone | Target | State |
 | --- | --- | --- |
 | 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | Done: `python run_pipeline.py` runs all four extractors and logs to `logs/` |
-| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions, staging, data tests, both facts, watermarks, run_log done; idempotency test, BR4-BR8 and mart left) |
+| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions, staging, data tests, both facts, watermarks, run_log, idempotency test done; BR4-BR8 and mart left) |
 | 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Not started |
 
 ## Done
@@ -36,7 +36,8 @@ then tells the other person it is their turn.
 | Data tests T1-T15 and quarantine (`src/quality/tests.py`, `quarantine.py`): `run_all` after staging (quarantine + `valid_wfp` / `valid_ipc`), `check_facts` for T1/T5/T15; test stage in `run_pipeline.py`; 9 unit tests | Karim | `feat/data-tests` |
 | Fact loads: `fact_price`, `fact_food_insecurity`, `dim_ipc_analysis`, `ind_year` (`load.load_facts`, `load.upsert_changed`), load stage in `run_pipeline.py`, 17 unit tests | Reem | `feat/load-facts`, PR #15 |
 | Watermarks saved after a successful load (`watermark.loaded_values` / `advance`, stage 5 in `run_pipeline.py`); RTP staged from its own overlap window; 8 unit tests | Reem | `feat/watermark`, PR #16 |
-| Full pipeline: five recorded stages, row accounting, `run_log` row per run and new `run_stage` table (`src/load/run_log.py`), 7 unit tests | Reem | `feat/pipeline-full` |
+| Full pipeline: five recorded stages, row accounting, `run_log` row per run and new `run_stage` table (`src/load/run_log.py`), 7 unit tests | Reem | `feat/pipeline-full`, PR #17 |
+| Idempotency test: full pipeline run twice, table fingerprints compared (`tests/test_idempotency.py`, `src/quality/idempotency.py`), 5 tests incl. one on the real raw files | Reem | `test/idempotency` |
 
 ## Ready next (dependencies already met)
 
@@ -48,12 +49,27 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
    history the Jan 2019 base and the Oct 2022 link need. The facts always hold every month loaded.
    **District IPC data ends with the Apr 2025 analysis** (see "Full pipeline" below): chart 3 and the mart can
    only cover Sep 2022 - Apr 2025; chart 4 (national) runs to the Mar 2027 projection.
-2. `test/idempotency` (Reem): run the pipeline twice, compare row counts and table checksums. Milestone 2.
-3. `fix/http-202`: HDX answered our client with **HTTP 202 and an empty body** on Nov 25 (see handoff notes). It
+2. `fix/http-202`: HDX answered our client with **HTTP 202 and an empty body** on Nov 25 (see handoff notes). It
    worked again on Nov 26, but `common.get` still treats a 202 as success; retry it, then fail with a clear message.
-4. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
-5. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-6. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist).
+3. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
+4. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+5. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist; the idempotency
+   test on the hand-made project runs there, the real-data one skips without `data/raw`).
+6. `ci/daily` (Reem): scheduled pipeline run; `feat/pipeline-monitor` (Reem, addition): Pipeline tab in the
+   dashboard reading `run_log` / `run_stage`, with a run button.
+
+## Idempotency (Nov 26, `tests/test_idempotency.py`, `src/quality/idempotency.py`)
+
+- `idempotency.fingerprint(con)` = per table (row count, sum of the hash of every whole row): any inserted, deleted
+  or changed row, even a changed `run_id` or `loaded_at`, changes it. Left out by design: `run_log` and `run_stage`
+  (grow per run) and `quarantine.run_id` / `quarantined_at` (refreshed to the last run that saw the problem).
+  Staging tables are not compared by default (an incremental run stages only its window).
+- The test runs `run_pipeline.main()` end to end twice with the extractors stubbed as "nothing new upstream" and
+  compares fingerprints: full then full, and full then incremental, on a hand-made project (always runs, CI) and on
+  the real `data/raw` files (skipped when absent). Temporary warehouse, state and logs: the real ones are untouched.
+- Result on the real raw files: 0 differences after the second run (fact_price 40,618 rows, quarantine 196).
+- Demo: `python run_pipeline.py`, then `python -m src.quality.idempotency`, run again, print again: same numbers.
+- Small fix: `main()` no longer crashes when the log folder is outside the project (it printed a relative path).
 
 ## Full pipeline (Nov 26, `run_pipeline.py`, `src/load/run_log.py`)
 

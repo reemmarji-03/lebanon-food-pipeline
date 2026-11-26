@@ -135,4 +135,12 @@ pipeline exits with status 1 and stops before the later stages; watermarks move 
 SELECT run_id, status, rows_extracted, rows_loaded, rows_quarantined, error FROM run_log ORDER BY run_id DESC;
 ```
 
+**A second run changes nothing.** `pytest tests/test_idempotency.py` runs the whole pipeline twice and compares
+a fingerprint (row count and row-hash checksum) of every warehouse table. To see it on your own warehouse:
+
+```bash
+python run_pipeline.py && python -m src.quality.idempotency     # note the numbers
+python run_pipeline.py && python -m src.quality.idempotency     # same numbers
+```
+
 

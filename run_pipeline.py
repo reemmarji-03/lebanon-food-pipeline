@@ -214,7 +214,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     log_path = setup_logging()
     run_id = log_path.stem.removeprefix("pipeline_")     # same id as the log file, run_log and run_stage
-    log.info("pipeline start (full=%s), log file %s", args.full, log_path.relative_to(common.ROOT))
+    shown = log_path.relative_to(common.ROOT) if log_path.is_relative_to(common.ROOT) else log_path
+    log.info("pipeline start (full=%s), log file %s", args.full, shown)
 
     tracker = RunTracker(run_id, args.full)
     tracker.start()
