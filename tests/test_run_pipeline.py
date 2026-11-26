@@ -11,6 +11,7 @@ from src.load import load
 @pytest.fixture
 def fakes(tmp_path, monkeypatch):
     monkeypatch.setattr(common, "DATA", tmp_path / "data")
+    monkeypatch.setattr(common, "WAREHOUSE", tmp_path / "warehouse.duckdb")   # run_log rows go here
     calls = []
 
     def fake(name, n):
@@ -148,3 +149,53 @@ def test_main_stops_when_a_stop_test_fails(fakes, tmp_path, monkeypatch):
         for h in root.handlers[len(before):]:
             h.close()
             root.removeHandler(h)
+
+
+def run_log_rows():
+    con = load.connect()
+    try:
+        run = con.execute("""SELECT status, full_run, rows_extracted, rows_loaded, rows_quarantined, error
+                             FROM run_log""").fetchall()
+        stages = con.execute("SELECT stage, status FROM run_stage ORDER BY started_at, stage").fetchall()
+        return run, dict(stages)
+    finally:
+        con.close()
+
+
+def test_successful_run_writes_run_log_and_every_stage(fakes, logs, monkeypatch):
+    accounting = {"wfp": {"rows_in": 12, "rows_passed": 10, "rows_quarantined": 2}}
+    monkeypatch.setattr(run_pipeline, "run_tests", lambda run_id: {"results": [], "stop": False,
+                                                                   "accounting": accounting})
+    assert run_pipeline.main(["--full"]) == 0
+    run, stages = run_log_rows()
+    assert run == [("success", True, 100, 10, 2, None)]                # 10 + 20 + 30 + 40 extracted
+    assert stages == {s: "success" for s in ["extract", "staging", "tests", "load", "watermark"]}
+
+
+def test_failed_stop_test_records_failed_run_up_to_that_stage(fakes, logs, monkeypatch):
+    from src.quality import tests
+    failing = tests.Result("T7", tests.STOP, "manifest", 1, "volume drop")
+    monkeypatch.setattr(run_pipeline, "run_tests", lambda run_id: {"results": [failing], "stop": True,
+                                                                   "accounting": {}})
+    assert run_pipeline.main([]) == 1
+    run, stages = run_log_rows()
+    assert run[0][0] == "failed" and "T7" in run[0][5]
+    assert stages == {"extract": "success", "staging": "success", "tests": "failed"}
+    assert ("watermark",) not in fakes["calls"]
+
+
+def test_extract_failure_is_recorded_with_the_source_error(fakes, logs, monkeypatch):
+    monkeypatch.setattr(wfp, "extract", lambda full=False: 1 / 0)
+    assert run_pipeline.main([]) == 1
+    run, stages = run_log_rows()
+    assert run[0][0] == "failed" and "wfp" in run[0][5] and "ZeroDivisionError" in run[0][5]
+    assert run[0][2] == 90                                              # the other sources still ran
+    assert stages == {"extract": "failed"}
+
+
+def test_broken_row_accounting_fails_the_run(fakes, logs, monkeypatch):
+    accounting = {"wfp": {"rows_in": 12, "rows_passed": 10, "rows_quarantined": 1}}   # one row lost
+    monkeypatch.setattr(run_pipeline, "run_tests", lambda run_id: {"results": [], "stop": False,
+                                                                   "accounting": accounting})
+    assert run_pipeline.main([]) == 1
+    assert "row accounting" in run_log_rows()[0][0][5]

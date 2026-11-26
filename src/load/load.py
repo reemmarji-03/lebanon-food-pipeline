@@ -44,6 +44,7 @@ GEO_COLUMNS = ["geo_key", "level", "market_id", "market_name", "district_name", 
 TABLES = [
     "dim_date", "dim_commodity", "dim_geography", "dim_ipc_analysis", "ind_year",
     "fact_price", "fact_food_insecurity", "mart_affordability_vs_ipc", "quarantine", "run_log",
+    "run_stage",
 ]
 
 

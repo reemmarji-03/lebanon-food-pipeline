@@ -18,7 +18,7 @@
 -- Idempotent loading: dimensions and mart_* are rebuilt each run (except dim_ipc_analysis, which is
 -- upserted because IPC is extracted incrementally); facts are upserted on their primary keys, writing
 -- only new or changed rows, and quarantine uses INSERT OR REPLACE, so a second run changes nothing.
--- run_log is the only table that grows by design (one row per run).
+-- run_log and run_stage are the only tables that grow by design (one row per run / per stage of a run).
 --
 -- Staging tables (stg_*) are created by src/transform/stg_*.py, not here.
 
@@ -165,4 +165,17 @@ CREATE TABLE IF NOT EXISTS run_log (
     rows_loaded       BIGINT,
     rows_quarantined  BIGINT,
     error             VARCHAR
+);
+
+-- One row per stage of a run (extract, staging, tests, load, watermark), written when the stage starts
+-- and updated when it ends, so the dashboard can show a run's progress and where it failed.
+CREATE TABLE IF NOT EXISTS run_stage (
+    run_id      VARCHAR NOT NULL,                 -- run_log.run_id
+    stage       VARCHAR NOT NULL,
+    status      VARCHAR NOT NULL CHECK (status IN ('running', 'success', 'failed')),
+    started_at  TIMESTAMP NOT NULL,
+    ended_at    TIMESTAMP,
+    rows        BIGINT,                           -- the stage's main count (records extracted, rows staged...)
+    detail      VARCHAR,                          -- one-line summary, or the error when failed
+    PRIMARY KEY (run_id, stage)
 );
