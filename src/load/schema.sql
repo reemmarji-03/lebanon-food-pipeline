@@ -15,9 +15,10 @@
 -- references, which would block rebuilding dimensions with CREATE OR REPLACE. Relationships are
 -- enforced by data tests T5 (fact_price) and T15 (fact_food_insecurity), both severity "stop".
 --
--- Idempotent loading: dimensions and mart_* are rebuilt each run; facts and quarantine use
--- INSERT OR REPLACE on their primary keys, so a second run changes nothing. run_log is the only
--- table that grows by design (one row per run).
+-- Idempotent loading: dimensions and mart_* are rebuilt each run (except dim_ipc_analysis, which is
+-- upserted because IPC is extracted incrementally); facts are upserted on their primary keys, writing
+-- only new or changed rows, and quarantine uses INSERT OR REPLACE, so a second run changes nothing.
+-- run_log is the only table that grows by design (one row per run).
 --
 -- Staging tables (stg_*) are created by src/transform/stg_*.py, not here.
 
@@ -68,7 +69,8 @@ CREATE TABLE IF NOT EXISTS dim_ipc_analysis (
     period_end       DATE    NOT NULL,
     ipc_type         VARCHAR NOT NULL
                      CHECK (ipc_type IN ('current', 'first projection', 'second projection')),
-    UNIQUE (period_start, ipc_type),
+    -- No separate UNIQUE (period_start, ipc_type): analysis_key is built from them, so the primary key
+    -- already guarantees it, and DuckDB cannot upsert columns that carry a UNIQUE constraint.
     CHECK (period_end >= period_start)
 );
 
@@ -110,10 +112,13 @@ CREATE TABLE IF NOT EXISTS fact_food_insecurity (
     population_in_phase  BIGINT  CHECK (population_in_phase >= 0),
     population_analysed  BIGINT  CHECK (population_analysed >= 0),
     fraction_in_phase    DOUBLE  CHECK (fraction_in_phase BETWEEN 0 AND 1),
+    source_areas         VARCHAR,                 -- IPC area name(s) behind the row; several = summed merged areas
     run_id               VARCHAR NOT NULL,
     loaded_at            TIMESTAMP NOT NULL DEFAULT current_timestamp,
     PRIMARY KEY (analysis_key, geo_key, ipc_phase)                -- T14
 );
+-- Added Nov 25: warehouses created before then get the column here.
+ALTER TABLE fact_food_insecurity ADD COLUMN IF NOT EXISTS source_areas VARCHAR;
 
 -- ---------------------------------------------------------------------------------------------
 -- Mart (rebuilt each run by src/transform/marts.py)
