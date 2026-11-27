@@ -1,4 +1,4 @@
-"""One command for the whole pipeline: extract -> staging -> tests -> load -> watermark.
+"""One command for the whole pipeline: extract -> staging -> tests -> load -> mart -> watermark.
 
 Usage:
     python run_pipeline.py            incremental run (watermarks + overlap windows)
@@ -10,7 +10,9 @@ Stages, in order; the run stops at the first one that fails and exits with statu
     2 staging    src/transform/staging.py: stg_* tables
     3 tests      src/quality/tests.py: quarantine, valid_wfp / valid_ipc; a failed stop test stops the run
     4 load       src/load/load.py: dimensions, ind_year, both facts (fact stop tests T1, T5, T15)
-    5 watermark  src/extract/watermark.py: reached only when 1-4 succeeded
+    5 mart       src/transform/marts.py: basket index, IPC shares and the affordability mart (BR4-BR8),
+                 rebuilt from the fact tables
+    6 watermark  src/extract/watermark.py: reached only when 1-5 succeeded
 
 Every run writes logs/pipeline_<run_id>.log, one run_log row (start, end, status, rows extracted, loaded,
 quarantined, error) and one run_stage row per stage reached (src/load/run_log.py).
@@ -30,7 +32,7 @@ from src.extract import common, hapi_ipc, rtp_fx, watermark, wfp, worldbank
 from src.load import load
 from src.load.run_log import RunTracker, error_text
 from src.quality import tests
-from src.transform import staging
+from src.transform import marts, staging
 
 log = logging.getLogger("pipeline")
 
@@ -126,8 +128,17 @@ def run_load(run_id: str) -> dict:
         con.close()
 
 
+def run_mart() -> dict[str, int]:
+    """Stage 5: rebuild the marts (BR4-BR8) from the fact tables, which hold every month loaded."""
+    con = load.connect()
+    try:
+        return marts.build(con)
+    finally:
+        con.close()
+
+
 def run_watermark() -> dict[str, str]:
-    """Stage 5: move each source's watermark up to what the load just wrote. Called only after run_load
+    """Stage 6: move each source's watermark up to what the load just wrote. Called only after run_load
     returned without error, so a failed run never moves a watermark (concepts, section 4)."""
     con = load.connect()
     try:
@@ -150,7 +161,7 @@ class StageFailed(RuntimeError):
 
 
 def run_stages(tracker: RunTracker, run_id: str, full: bool, totals: dict[str, int]) -> None:
-    """Run stages 1-5 in order, each recorded in run_stage. Raises at the first stage that fails.
+    """Run stages 1-6 in order, each recorded in run_stage. Raises at the first stage that fails.
 
     Fills `totals` with the run_log counts as they become known (rows_extracted, rows_loaded,
     rows_quarantined), so a failed run still records what it got through.
@@ -199,13 +210,17 @@ def run_stages(tracker: RunTracker, run_id: str, full: bool, totals: dict[str, i
         st.detail = "; ".join(f"{t} +{c['inserted']} ~{c['updated']} ={c['unchanged']}"
                               for t, c in loaded["facts"].items())
 
+    with tracker.stage("mart") as st:
+        built = run_mart()
+        st.rows = sum(built.values())
+        st.detail = ", ".join(f"{t} {n}" for t, n in built.items())
+        log.info("marts: %s", st.detail)
+
     with tracker.stage("watermark") as st:
         saved = run_watermark()
         st.rows = len(saved)
         st.detail = ", ".join(f"{s} {v}" for s, v in sorted(saved.items()))
         log.info("watermarks: %s", st.detail)
-
-    # still to come: BR4-BR8 and the mart (Karim) as a stage between load and watermark
 
 
 def main(argv: list[str] | None = None) -> int:
