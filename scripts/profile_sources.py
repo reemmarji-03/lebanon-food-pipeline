@@ -186,8 +186,8 @@ def profile_wfp() -> Path | None:
     continuous = [c for c in by_year.index if (by_year.loc[c] > 0).all()]
     s += ["## Commodity coverage by year (districts with at least one price)", "",
           "WFP changed its list of items: the older staples stop in Dec 2022 and a new list starts in "
-          "Mar 2021, so the two lists overlap from Mar 2021 to Dec 2022. After Jun 2024 WFP prices only "
-          "8 markets (one per governorate).", "",
+          "Mar 2021, so the two lists overlap from Mar 2021 to Dec 2022. From Jun 2023 WFP prices food in only "
+          "8 markets (one per governorate; the other 19 keep only fuel), except May-Jun 2024.", "",
           f"Items with prices in every year since 2018: {', '.join(continuous) or 'none'}.", "",
           md_table(by_year, index=True), ""]
 

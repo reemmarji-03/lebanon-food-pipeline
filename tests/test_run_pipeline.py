@@ -27,6 +27,7 @@ def fakes(tmp_path, monkeypatch):
     monkeypatch.setattr(run_pipeline, "run_transform", lambda full=False: {"stg_wfp": 1})
     monkeypatch.setattr(run_pipeline, "run_tests", lambda run_id: {"results": [], "stop": False, "accounting": {}})
     monkeypatch.setattr(run_pipeline, "run_load", lambda run_id: {"dimensions": {}, "facts": {}})
+    monkeypatch.setattr(run_pipeline, "run_mart", lambda: {"mart_basket_index": 0})
 
     def fake_watermark():
         calls.append(("watermark",))
@@ -169,7 +170,7 @@ def test_successful_run_writes_run_log_and_every_stage(fakes, logs, monkeypatch)
     assert run_pipeline.main(["--full"]) == 0
     run, stages = run_log_rows()
     assert run == [("success", True, 100, 10, 2, None)]                # 10 + 20 + 30 + 40 extracted
-    assert stages == {s: "success" for s in ["extract", "staging", "tests", "load", "watermark"]}
+    assert stages == {s: "success" for s in ["extract", "staging", "tests", "load", "mart", "watermark"]}
 
 
 def test_failed_stop_test_records_failed_run_up_to_that_stage(fakes, logs, monkeypatch):

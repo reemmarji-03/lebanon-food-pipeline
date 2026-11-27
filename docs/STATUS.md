@@ -3,14 +3,14 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Nov 26, 2026 by Reem · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Nov 27, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
 
 ## Milestones
 
 | Milestone | Target | State |
 | --- | --- | --- |
 | 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | Done: `python run_pipeline.py` runs all four extractors and logs to `logs/` |
-| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | In progress (schema, seeds, dimensions, staging, data tests, both facts, watermarks, run_log, idempotency test done; BR4-BR8 and mart left) |
+| 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | Done Nov 27: full run loads facts and marts; a second run changes nothing (idempotency test, real data) |
 | 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Not started |
 
 ## Done
@@ -37,26 +37,63 @@ then tells the other person it is their turn.
 | Fact loads: `fact_price`, `fact_food_insecurity`, `dim_ipc_analysis`, `ind_year` (`load.load_facts`, `load.upsert_changed`), load stage in `run_pipeline.py`, 17 unit tests | Reem | `feat/load-facts`, PR #15 |
 | Watermarks saved after a successful load (`watermark.loaded_values` / `advance`, stage 5 in `run_pipeline.py`); RTP staged from its own overlap window; 8 unit tests | Reem | `feat/watermark`, PR #16 |
 | Full pipeline: five recorded stages, row accounting, `run_log` row per run and new `run_stage` table (`src/load/run_log.py`), 7 unit tests | Reem | `feat/pipeline-full`, PR #17 |
-| Idempotency test: full pipeline run twice, table fingerprints compared (`tests/test_idempotency.py`, `src/quality/idempotency.py`), 5 tests incl. one on the real raw files | Reem | `test/idempotency` |
+| Idempotency test: full pipeline run twice, table fingerprints compared (`tests/test_idempotency.py`, `src/quality/idempotency.py`), 5 tests incl. one on the real raw files | Reem | `test/idempotency`, PR #18 |
+| Rules BR4-BR8 (`src/transform/rules.py`) and three marts (`src/transform/marts.py`: `mart_basket_index`, `mart_ipc_share`, `mart_affordability_vs_ipc`), mart stage in `run_pipeline.py` (stage 5, before the watermark); 9 unit tests | Karim | `feat/marts` |
 
 ## Ready next (dependencies already met)
 
 Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
-1. Rules BR4-BR8 (`src/transform/rules.py`) and the mart: chain-linked basket index and Phase 3+ share.
-   **Read `fact_price` and `fact_food_insecurity`, not `valid_wfp` / `valid_ipc`:** since watermarks exist, an
-   incremental run stages only the overlap window (612 WFP rows, May-Aug 2026), so `valid_*` no longer hold the
-   history the Jan 2019 base and the Oct 2022 link need. The facts always hold every month loaded.
-   **District IPC data ends with the Apr 2025 analysis** (see "Full pipeline" below): chart 3 and the mart can
-   only cover Sep 2022 - Apr 2025; chart 4 (national) runs to the Mar 2027 projection.
+1. `dashboard/app.py` (Karim, next): the four charts on the marts, at least 2 callbacks. Read `mart_basket_index`
+   (charts 1-2), `mart_affordability_vs_ipc` (chart 3) and `mart_ipc_share` (chart 4); see "Marts" below.
 2. `fix/http-202`: HDX answered our client with **HTTP 202 and an empty body** on Nov 25 (see handoff notes). It
    worked again on Nov 26, but `common.get` still treats a 202 as success; retry it, then fail with a clear message.
-3. `dashboard/app.py`: Dash layout skeleton with filters and four empty charts on fake data.
-4. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-5. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist; the idempotency
+3. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+4. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist; the idempotency
    test on the hand-made project runs there, the real-data one skips without `data/raw`).
-6. `ci/daily` (Reem): scheduled pipeline run; `feat/pipeline-monitor` (Reem, addition): Pipeline tab in the
+5. `ci/daily` (Reem): scheduled pipeline run; `feat/pipeline-monitor` (Reem, addition): Pipeline tab in the
    dashboard reading `run_log` / `run_stage`, with a run button.
+
+## Marts (Nov 27, `src/transform/marts.py`, BR4-BR8 in `src/transform/rules.py`)
+
+Stage 5 of `run_pipeline.py` (`run_mart`), after the load and before the watermark. Rebuilt every run from the
+**fact tables** (not `valid_*`), each table from its own `schema.sql` definition, all three in one transaction.
+`python -m src.transform.marts` rebuilds them alone. Values are rounded to 9 decimals and inputs read in a fixed
+order: without that, floating-point sums changed in the last digits between two runs and the idempotency test failed.
+
+| Table | Grain | Rows (real data) | Read by |
+| --- | --- | --- | --- |
+| `mart_basket_index` | area x month: `index_lbp`, `index_usd` (Jan 2019 = 100), `basket` old/new, `n_items`, `n_districts` | 2,194 (22 districts, 8 governorates, national; Jan 2019 - Aug 2026) | charts 1-2 |
+| `mart_ipc_share` | area x IPC analysis: Phase 3+ population, analysed, share, `n_areas`, `method` reported/rollup | 299 | chart 4, governorate map |
+| `mart_affordability_vs_ipc` | district x current analysis: BR7 index, BR8 rise (fraction), BR5 share, names, period | 120 (60 with a basket index) | chart 3 |
+
+How the rules are computed:
+- **District price** = median of the district's markets (only Baabda has two). Governorate and national index =
+  mean of the districts that have an index that month (BR4); `n_districts` travels with every row.
+- **BR4** needs the item's own Jan 2019 price (old basket) or Oct 2022 price (new basket) in the same district,
+  and >= 70 % of the basket's items (4 of 5, 6 of 8). A district with no old-basket index at the link month has no
+  new-basket index either. 22 districts have a Jan 2019 base; 18 reach the Oct 2022 link.
+- **BR5** from counts of phases 3 + 4 + 5 (HAPI's `3+` row only as a fallback). **BR6** governorate =
+  sum over its districts **and** any merged part mapped to it, divided by the summed population analysed; the
+  fact's governorate rows (merged parts) are never shown on their own. National = HAPI's national row (D14).
+- **BR7** = mean monthly USD index from the month of `period_start` to the month of `period_end`; **BR8** stored as
+  a fraction (0.30 = +30 % since Jan 2019). Only `current` analyses (D10).
+
+Findings for the report (real data, Nov 27):
+- **The basket costs about 77x its Jan 2019 price in LBP (national index about 7,660 in Jul 2026) but only about
+  1.3x in USD (about 130).** In USD it first *fell* to 44 in Jul 2020 (shop prices lagged the currency collapse),
+  was back near 100 by the Oct 2022 link, and has risen since. LBP and USD indices rank districts identically in
+  any month (same exchange rate everywhere), so cross-district comparisons can use either.
+- **Profiling correction:** from **Jun 2023** (not Jun 2024) WFP prices food in only 8 markets, one per governorate
+  (Akkar, Baalbek, Beirut, Zahle, El Nabatieh, Baabda, Tripoli, Saida); the other 19 keep only fuel, except
+  May-Jun 2024. So from Jun 2023 district indices exist for these 8 only. The national mean of the 8 stays within
+  3 index points of the all-district mean before the drop, so the composition change barely moves it; the
+  May -> Jun 2023 jump (82 -> 103 in USD) is in both series, so it is a real price move.
+- **The main question, honestly:** across the 60 district-analyses with both values, basket rise (USD) vs Phase 3+
+  share has a correlation of **0.07**; per analysis it ranges from -0.09 (Oct 2023, 8 districts) to 0.40 (Oct 2024,
+  8 districts). Districts where food got dearest in dollars were not clearly the most food-insecure. Sep 2022 (20
+  districts) gives 0.19. Akkar (Phase 3+ 57 %) had one of the *smallest* rises then (index 87).
+- Coverage of chart 3 by analysis: Sep 2022 20 of 26 districts, May 2023 17, Oct 2023 8, Oct 2024 8, Apr 2025 7 of 16.
 
 ## Idempotency (Nov 26, `tests/test_idempotency.py`, `src/quality/idempotency.py`)
 
@@ -327,9 +364,9 @@ price indices do when a basket changes. Settings in `config/basket.yml`:
   (`wage_non_qualified_labour`, `wage_qualified_labour`) worth a look for the optional minimum-wage addition.
 - Profiling findings (Nov 22, details in `docs/profiling/`):
   - WFP: no duplicate keys, no prices <= 0, one unit per commodity, every row `Retail`/`LBP`; the 76 `aggregate`
-    rows are WFP's own exchange rate (Beirut, from May 2020 only), excluded from `fact_price`. After Jun 2024 WFP
-    prices only 8 markets, so Q4 has 26 districts for the Sep 2022, May 2023 and Oct 2023 analyses but about 8
-    afterwards: roughly 90 district-analysis points, not 130. Baabda district has two markets (1686 until Jun 2024,
+    rows are WFP's own exchange rate (Beirut, from May 2020 only), excluded from `fact_price`. **Corrected Nov 27:**
+    from Jun 2023 (not Jun 2024) WFP prices food in only 8 markets, one per governorate; the other 19 keep only fuel
+    (except May-Jun 2024). So the mart has 60 district-analyses with a basket index, not about 90 (see "Marts"). Baabda district has two markets (1686 until Jun 2024,
     10076 "Mount Lebanon" from Jan 2023). WFP's `market` name is often a governorate name: map by `market_id`.
   - IPC: **no duplicate keys and no phase-sum errors** once areas are keyed on code *and* name (the earlier
     "28 duplicates / 4 fraction errors" came from keying on the placeholder code `LBN-XXX-XXX` alone, which

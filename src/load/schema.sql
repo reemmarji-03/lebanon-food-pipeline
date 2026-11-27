@@ -124,16 +124,53 @@ ALTER TABLE fact_food_insecurity ADD COLUMN IF NOT EXISTS source_areas VARCHAR;
 -- Mart (rebuilt each run by src/transform/marts.py)
 -- ---------------------------------------------------------------------------------------------
 
--- One district per IPC analysis (BR5, BR7, BR8).
+-- One area per month: the chain-linked basket index (BR4), in LBP and USD, base month = 100.
+-- Districts from their markets' median prices; governorates and the country = mean of their districts.
+CREATE TABLE IF NOT EXISTS mart_basket_index (
+    geo_key      VARCHAR NOT NULL,                -- district P-code, governorate P-code or 'LBN'
+    level        VARCHAR NOT NULL CHECK (level IN ('district', 'governorate', 'national')),
+    date_key     INTEGER NOT NULL,
+    basket       VARCHAR NOT NULL CHECK (basket IN ('old', 'new')),   -- D2: which basket the month uses
+    index_lbp    DOUBLE  CHECK (index_lbp > 0),
+    index_usd    DOUBLE  CHECK (index_usd > 0),
+    n_items      INTEGER NOT NULL,                -- basket items priced (fewest over the districts averaged)
+    n_districts  INTEGER NOT NULL CHECK (n_districts >= 1),
+    PRIMARY KEY (geo_key, date_key)
+);
+
+-- One area per IPC analysis: Phase 3+ share (BR5), governorates rolled up from their areas (BR6).
+CREATE TABLE IF NOT EXISTS mart_ipc_share (
+    geo_key           VARCHAR NOT NULL,
+    level             VARCHAR NOT NULL CHECK (level IN ('district', 'governorate', 'national')),
+    analysis_key      VARCHAR NOT NULL,
+    period_start      DATE    NOT NULL,
+    period_end        DATE    NOT NULL,
+    ipc_type          VARCHAR NOT NULL,
+    phase3plus_pop    BIGINT,
+    pop_analysed      BIGINT,
+    phase3plus_share  DOUBLE  CHECK (phase3plus_share BETWEEN 0 AND 1),
+    n_areas           INTEGER NOT NULL,           -- areas behind the value (1 when reported directly)
+    method            VARCHAR NOT NULL CHECK (method IN ('reported', 'rollup')),
+    PRIMARY KEY (geo_key, analysis_key)
+);
+
+-- One district per current IPC analysis (BR5, BR7, BR8): the answer to the main question.
+-- basket_* NULL when the district had no basket index during the analysis period (no WFP prices).
+-- Rebuilt with marts.build() from its own definition, so columns added here reach existing warehouses.
 CREATE TABLE IF NOT EXISTS mart_affordability_vs_ipc (
     district_pcode       VARCHAR NOT NULL,
     analysis_key         VARCHAR NOT NULL,
+    period_start         DATE,
+    period_end           DATE,
     district_name        VARCHAR,
     governorate_name     VARCHAR,
-    basket_index_at_ipc  DOUBLE,
-    basket_rise_pct      DOUBLE,
+    basket_index_at_ipc  DOUBLE,                  -- BR7: mean USD index (Jan 2019 = 100) over the period
+    basket_rise_pct      DOUBLE,                  -- BR8: fraction, 0.60 = +60 % since Jan 2019
+    n_months             INTEGER,                 -- months of index behind BR7
     phase3plus_share     DOUBLE CHECK (phase3plus_share BETWEEN 0 AND 1),
-    n_basket_items       INTEGER,
+    phase3plus_pop       BIGINT,
+    pop_analysed         BIGINT,
+    n_basket_items       INTEGER,                 -- fewest basket items priced in any month used
     PRIMARY KEY (district_pcode, analysis_key)
 );
 
