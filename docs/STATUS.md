@@ -3,7 +3,7 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Nov 27, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Nov 27, 2026 by Reem · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
 
 ## Milestones
 
@@ -38,7 +38,8 @@ then tells the other person it is their turn.
 | Watermarks saved after a successful load (`watermark.loaded_values` / `advance`, stage 5 in `run_pipeline.py`); RTP staged from its own overlap window; 8 unit tests | Reem | `feat/watermark`, PR #16 |
 | Full pipeline: five recorded stages, row accounting, `run_log` row per run and new `run_stage` table (`src/load/run_log.py`), 7 unit tests | Reem | `feat/pipeline-full`, PR #17 |
 | Idempotency test: full pipeline run twice, table fingerprints compared (`tests/test_idempotency.py`, `src/quality/idempotency.py`), 5 tests incl. one on the real raw files | Reem | `test/idempotency`, PR #18 |
-| Rules BR4-BR8 (`src/transform/rules.py`) and three marts (`src/transform/marts.py`: `mart_basket_index`, `mart_ipc_share`, `mart_affordability_vs_ipc`), mart stage in `run_pipeline.py` (stage 5, before the watermark); 9 unit tests | Karim | `feat/marts` |
+| Rules BR4-BR8 (`src/transform/rules.py`) and three marts (`src/transform/marts.py`: `mart_basket_index`, `mart_ipc_share`, `mart_affordability_vs_ipc`), mart stage in `run_pipeline.py` (stage 5, before the watermark); 9 unit tests | Karim | `feat/marts`, PR #19 |
+| HTTP 202 / empty body treated as "no data": retried with backoff, then `common.NoDataResponse` with a clear message; 4 unit tests | Reem | `fix/http-202` |
 
 ## Ready next (dependencies already met)
 
@@ -46,13 +47,13 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
 1. `dashboard/app.py` (Karim, next): the four charts on the marts, at least 2 callbacks. Read `mart_basket_index`
    (charts 1-2), `mart_affordability_vs_ipc` (chart 3) and `mart_ipc_share` (chart 4); see "Marts" below.
-2. `fix/http-202`: HDX answered our client with **HTTP 202 and an empty body** on Nov 25 (see handoff notes). It
-   worked again on Nov 26, but `common.get` still treats a 202 as success; retry it, then fail with a clear message.
-3. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-4. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist; the idempotency
-   test on the hand-made project runs there, the real-data one skips without `data/raw`).
-5. `ci/daily` (Reem): scheduled pipeline run; `feat/pipeline-monitor` (Reem, addition): Pipeline tab in the
-   dashboard reading `run_log` / `run_stage`, with a run button.
+2. `ci/daily` (Reem, next): GitHub Actions workflow running the pipeline daily, `data/` kept between runs with the
+   Actions cache, logs and warehouse uploaded as an artifact; secrets `HAPI_APP_IDENTIFIER`, `CONTACT_EMAIL`.
+3. `.github/workflows/ci.yml` (Karim in the plan, Sat Nov 28): run `pytest` on every push and pull request (the
+   idempotency test on the hand-made project runs there, the real-data one skips without `data/raw`).
+4. `src/nosql/mongo_ipc.py` (Reem): MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+5. `feat/pipeline-monitor` (Reem, addition): Pipeline tab in the dashboard reading `run_log` / `run_stage`, with a
+   run button (after the dashboard exists).
 
 ## Marts (Nov 27, `src/transform/marts.py`, BR4-BR8 in `src/transform/rules.py`)
 
@@ -349,8 +350,11 @@ price indices do when a basket changes. Settings in `config/basket.yml`:
   empty `text/html` body**, so all extracts fail with `JSONDecodeError`. Plain `curl` to the same URL got JSON, so it
   looks like bot protection reacting to the client, not an outage. We keep the honest User-Agent (project rule);
   do not change it to look like a browser. Next: retry later; if it persists, check HDX's API guidance or contact
-  HDX. `common.get` should treat a 202/empty body as retryable and then fail with a clear message (`fix/http-202`).
-  Transform, tests and load still run on the raw files already on disk.
+  HDX. Transform, tests and load still run on the raw files already on disk. HDX answered normally again on Nov 26.
+  **Fixed Nov 27 (`fix/http-202`):** `common.get` now treats a 202 or an empty success body as "no data": it retries
+  with the usual backoff (1, 2, 4, 8 s) and then raises `common.NoDataResponse` ("... answered 202 Accepted 5 time(s)
+  without data (text/html) ..."). The extract stage records that message in `run_log` / `run_stage` instead of a
+  `JSONDecodeError`. It is a subclass of `requests.HTTPError`, so existing handlers still catch it.
 
 - `scripts/proof_of_sources.py` already pulls WFP, World Bank and RTP; reuse its logic in the extractors
   (it handles the HDX package lookup and the HXL tag row), but call `common.get` / `common.save_raw`.

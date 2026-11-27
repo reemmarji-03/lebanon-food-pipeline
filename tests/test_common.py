@@ -16,6 +16,7 @@ class FakeResponse:
         self.status_code = status
         self.text = text
         self.headers = headers or {}
+        self.content = text.encode()
 
 
 class FakeSession:
@@ -78,6 +79,29 @@ def test_get_retries_connection_errors(sleeps):
     assert common.get("https://x", session=session).status_code == 200
     assert session.calls == 2
 
+
+
+def test_get_retries_202_until_data_arrives(sleeps):
+    session = FakeSession([FakeResponse(202, text=""), FakeResponse(200, text='{"data": []}')])
+    assert common.get("https://x", session=session, backoff=1.0).text == '{"data": []}'
+    assert session.calls == 2 and sleeps == [1.0]
+
+
+def test_get_treats_an_empty_200_as_no_data(sleeps):
+    session = FakeSession([FakeResponse(200, text=""), FakeResponse(200, text="date,price")])
+    assert common.get("https://x", session=session).text == "date,price"
+
+
+def test_get_fails_clearly_when_data_never_comes(sleeps):
+    """HDX on Nov 25 2026: 202 with an empty text/html body on every try."""
+    session = FakeSession([FakeResponse(202, text="", headers={"Content-Type": "text/html"})] * 3)
+    with pytest.raises(common.NoDataResponse, match=r"202 Accepted 3 time\(s\) without data \(text/html\)"):
+        common.get("https://x", session=session, max_retries=2)
+    assert session.calls == 3 and len(sleeps) == 2
+
+
+def test_no_data_counts_as_an_http_error_for_callers():
+    assert issubclass(common.NoDataResponse, requests.HTTPError)
 
 def test_user_agent_identifies_the_project():
     assert "DSC620" in common.SESSION.headers["User-Agent"]

@@ -1,7 +1,7 @@
 """Shared extraction helpers.
 
 - Honest User-Agent with a contact address (CONTACT_EMAIL in .env)
-- HTTP GET with retries, exponential backoff and HTTP 429 handling
+- HTTP GET with retries, exponential backoff and HTTP 429 handling; a 202 or an empty body is not data
 - Raw writer: saves each response exactly as received to data/raw/<source>/<date>/
 - Manifest line per file: source, URL, retrieved time (UTC), record count, bytes, SHA-256
 - HDX helpers: find a dataset's files through the CKAN API (never hard-coded URLs) and download
@@ -43,6 +43,10 @@ BACKOFF_SECONDS = 1.0    # 1 s, 2 s, 4 s, 8 s
 MAX_WAIT_SECONDS = 60    # cap for Retry-After and backoff
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
+
+class NoDataResponse(requests.HTTPError):
+    """The server kept answering without data (HTTP 202 Accepted, or a success code with an empty body)."""
+
 MANIFEST_COLUMNS = ["source", "url", "retrieved_at_utc", "records", "bytes", "sha256", "file"]
 
 log = logging.getLogger(__name__)
@@ -72,7 +76,10 @@ def get(url: str, params: dict | None = None, *, max_retries: int = MAX_RETRIES,
         **kwargs) -> requests.Response:
     """HTTP GET with retries.
 
-    - 2xx/3xx: return the response.
+    - 2xx/3xx with a body: return the response.
+    - 202 Accepted, or any success code with an empty body: no data yet, so wait and retry like a 5xx; if it
+      never comes, raise NoDataResponse. (HDX answered our client this way on Nov 25 2026; returning it as a
+      success made every extractor crash on JSON parsing with an unhelpful message.)
     - 429 and 5xx, timeouts, connection errors: wait (Retry-After or exponential backoff), then retry.
     - Any other 4xx: our request is wrong, so fail at once with the server's message; retrying cannot fix it.
     """
@@ -89,14 +96,25 @@ def get(url: str, params: dict | None = None, *, max_retries: int = MAX_RETRIES,
             log.warning("GET %s failed (%s), attempt %d", url, exc.__class__.__name__, attempt + 1)
         else:
             if response.status_code < 400:
-                return response
-            if response.status_code not in RETRY_STATUS:
+                if response.status_code != 202 and response.content:
+                    return response
+                last_error = NoDataResponse(
+                    f"{url} answered {response.status_code} "
+                    f"{'Accepted' if response.status_code == 202 else 'with an empty body'} "
+                    f"{attempt + 1} time(s) without data "
+                    f"({response.headers.get('Content-Type', 'no content type')}). "
+                    "The server did not send the data; it may be busy or limiting automated clients. Try again later.",
+                    response=response,
+                )
+                log.warning("GET %s returned %d with no data, attempt %d", url, response.status_code, attempt + 1)
+            elif response.status_code not in RETRY_STATUS:
                 raise requests.HTTPError(
                     f"{response.status_code} for {url}: {response.text.strip()[:300]}",
                     response=response,
                 )
-            last_error = requests.HTTPError(f"{response.status_code} for {url}", response=response)
-            log.warning("GET %s returned %d, attempt %d", url, response.status_code, attempt + 1)
+            else:
+                last_error = requests.HTTPError(f"{response.status_code} for {url}", response=response)
+                log.warning("GET %s returned %d, attempt %d", url, response.status_code, attempt + 1)
 
         if attempt < max_retries:
             _sleep(_wait_seconds(response, attempt, backoff))
