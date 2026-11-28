@@ -78,7 +78,7 @@ src/quality/           tests.py (data tests T1–T15), quarantine.py
 src/load/              schema.sql, load.py
 src/nosql/             mongo_ipc.py (bonus)
 seeds/                 map_commodity.csv, map_market.csv, map_ipc_area.csv, crisis_events.csv, units.csv
-dashboard/app.py       Dash application
+dashboard/              app.py (Dash application), data.py (read-only warehouse queries)
 tests/                 pytest unit tests and small fixtures
 scripts/               proof_of_sources.py (proposal: proof of access)
 docs/                  plan, profiling notes, diagrams, report, slides
@@ -98,7 +98,7 @@ cp .env.example .env                                     # fill in CONTACT_EMAIL
 
 python run_pipeline.py            # incremental run
 python run_pipeline.py --full     # full extraction
-python dashboard/app.py           # dashboard (being implemented)
+python dashboard/app.py           # dashboard at http://127.0.0.1:8050 (after a pipeline run)
 pytest                            # unit tests
 ```
 
