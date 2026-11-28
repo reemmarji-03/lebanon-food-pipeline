@@ -3,7 +3,7 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Nov 27, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Nov 28, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
 
 ## Milestones
 
@@ -38,21 +38,53 @@ then tells the other person it is their turn.
 | Watermarks saved after a successful load (`watermark.loaded_values` / `advance`, stage 5 in `run_pipeline.py`); RTP staged from its own overlap window; 8 unit tests | Reem | `feat/watermark`, PR #16 |
 | Full pipeline: five recorded stages, row accounting, `run_log` row per run and new `run_stage` table (`src/load/run_log.py`), 7 unit tests | Reem | `feat/pipeline-full`, PR #17 |
 | Idempotency test: full pipeline run twice, table fingerprints compared (`tests/test_idempotency.py`, `src/quality/idempotency.py`), 5 tests incl. one on the real raw files | Reem | `test/idempotency`, PR #18 |
-| Rules BR4-BR8 (`src/transform/rules.py`) and three marts (`src/transform/marts.py`: `mart_basket_index`, `mart_ipc_share`, `mart_affordability_vs_ipc`), mart stage in `run_pipeline.py` (stage 5, before the watermark); 9 unit tests | Karim | `feat/marts` |
+| Rules BR4-BR8 (`src/transform/rules.py`) and three marts (`src/transform/marts.py`: `mart_basket_index`, `mart_ipc_share`, `mart_affordability_vs_ipc`), mart stage in `run_pipeline.py` (stage 5, before the watermark); 9 unit tests | Karim | `feat/marts`, PR #19 |
+| Dashboard (`dashboard/app.py`, `dashboard/data.py`): 4 stat tiles, 5 filters, charts 1-4, item treemap, governorate map, IPC phase bars, Currency tab (official vs market rate, basket at both rates), Health tab, 6 callbacks incl. click-to-filter; 8 tests | Karim | `feat/dashboard` |
 
 ## Ready next (dependencies already met)
 
 Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
-1. `dashboard/app.py` (Karim, next): the four charts on the marts, at least 2 callbacks. Read `mart_basket_index`
-   (charts 1-2), `mart_affordability_vs_ipc` (chart 3) and `mart_ipc_share` (chart 4); see "Marts" below.
+1. `.github/workflows/ci.yml` (Karim, next): run `pytest` on every push and pull request. The real-data idempotency
+   test skips without `data/raw`; everything else (incl. the dashboard tests) runs on fixtures.
 2. `fix/http-202`: HDX answered our client with **HTTP 202 and an empty body** on Nov 25 (see handoff notes). It
    worked again on Nov 26, but `common.get` still treats a 202 as success; retry it, then fail with a clear message.
 3. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-4. `.github/workflows/ci.yml`: run `pytest` on every push and pull request (unit tests exist; the idempotency
-   test on the hand-made project runs there, the real-data one skips without `data/raw`).
-5. `ci/daily` (Reem): scheduled pipeline run; `feat/pipeline-monitor` (Reem, addition): Pipeline tab in the
+4. `ci/daily` (Reem): scheduled pipeline run; `feat/pipeline-monitor` (Reem, addition): Pipeline tab in the
    dashboard reading `run_log` / `run_stage`, with a run button.
+
+## Dashboard (Nov 27, `dashboard/`)
+
+`python dashboard/app.py` -> http://127.0.0.1:8050 . Reads only the warehouse (short read-only DuckDB connections per
+query, so data is re-read on every page load and callback) plus the event labels in `seeds/crisis_events.csv`.
+
+| Element | Reads | Notes |
+| --- | --- | --- |
+| Stat tiles | `mart_basket_index`, `mart_ipc_share`, `run_log` | LBP multiple and USD change vs Jan 2019, latest national Phase 3+, last successful run |
+| Filters | `dim_geography`, `dim_commodity` | Governorate -> district (callback), currency LBP/USD, years (default 2019 - latest), up to 5 items |
+| Chart 1 | `mart_basket_index`, `fact_price` (FX, items), `ind_year` | Basket index of the chosen area. In LBP: market exchange rate and CPI too, **all indexed Jan 2019 = 100 on one log axis** (no dual axis). Items in grey, each = 100 at its first price since 2019 (named in the legend). Crisis events as dotted lines |
+| Chart 2 | `mart_basket_index` | Change since Jan 2019 at the latest month up to the end year; governorates, or the districts of the chosen governorate. Red = dearer, blue = cheaper |
+| Chart 3 | `mart_affordability_vs_ipc` | One IPC analysis at a time (picker, default Sep 2022: most districts); r and n in the subtitle; chosen governorate in blue |
+| Treemap | `fact_price`, `dim_commodity` | Price change per item since its first price from Jan 2019, by category; area = price multiple, colour = change (blue cheaper, red dearer). Items not priced in the last 12 months of the range are left out (count in the subtitle). Follows currency and years |
+| Map | `fact_food_insecurity`, `dim_geography`, `dashboard/assets/lbn_adm1.geojson` | 9 governorate shapes (geoBoundaries LBN ADM1, CC BY 4.0, from Karim's data-viz project) shaded by Phase 3+ for the chosen analysis. **Keserwan-Jbeil** (a governorate since 2017, in the file but not in our seeds) is computed from Jbeil LB34 + Kesrwane LB35; Mount Lebanon from its other 4 districts (Sep 2022: 16 % vs 28 %). Drawn as filled polygons on lon/lat axes: **no map tiles or CDN, works offline**. Click a governorate to filter |
+| Phase bars | same | IPC phases 1-5 per governorate (IPC's own colours), sorted by Phase 3+ |
+| Chart 4 | `mart_ipc_share`, `mart_basket_index` | Two panels, shared time axis: national Phase 3+ per analysis period (solid = current, dashed = projection), USD basket index below |
+| Currency tab | `fact_price` (FX), `ind_year`, `mart_basket_index` | Official (yearly) vs market (monthly) LBP/USD on one log axis; the national basket in USD at the market rate vs at the official rate (`index_lbp x official(2019) / official(year)`): up to 29x apart (Dec 2022). Evidence for D5 and T9 |
+| Health tab | `run_log`, `quarantine` | Last 20 runs (failed in red), quarantined rows by source and test with an example reason. Reem's planned pipeline monitor can extend this tab |
+
+- Callbacks (6): governorate -> district list; filters -> chart 1; governorate/currency/years -> chart 2;
+  currency/years -> treemap; analysis + governorate -> chart 3, map and phase bars; click on a scatter point or a
+  governorate shape -> sets the governorate filter (click again to clear; Keserwan-Jbeil selects Mount Lebanon).
+- Figures are plain functions of DataFrames (`fig_trend`, `fig_ranked`, `fig_treemap`, `fig_scatter`,
+  `fig_choropleth`, `fig_phase_bars`, `fig_national`, `fig_fx_gap`, `fig_price_gap`, `fig_quarantine`); `tests/test_dashboard.py` builds a small warehouse file and calls them and the callbacks directly.
+- Not reused from the data-viz project (Nov 28 review): bars and treemaps that averaged package prices across
+  different items (mixed units), the dual-axis LBP/USD chart, and charts needing data we dropped (regional inflation,
+  GDP, remittances, refugees, population groups, health). The old price-gap chart claimed WFP's `usdprice` uses the
+  market rate; our data shows it used the official rate until 2023, and the new chart says so.
+- Design rules followed (dataviz guidance): one y-axis per chart, fixed colours (basket blue, exchange rate orange,
+  CPI green), thin lines, legend under the plot, hover on every mark.
+- While `run_pipeline.py` is writing, DuckDB may refuse the dashboard's read-only connection (one writer locks the
+  file on Windows); reload the page after the run.
 
 ## Marts (Nov 27, `src/transform/marts.py`, BR4-BR8 in `src/transform/rules.py`)
 
