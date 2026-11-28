@@ -39,6 +39,7 @@ then tells the other person it is their turn.
 | Full pipeline: five recorded stages, row accounting, `run_log` row per run and new `run_stage` table (`src/load/run_log.py`), 7 unit tests | Reem | `feat/pipeline-full`, PR #17 |
 | Idempotency test: full pipeline run twice, table fingerprints compared (`tests/test_idempotency.py`, `src/quality/idempotency.py`), 5 tests incl. one on the real raw files | Reem | `test/idempotency`, PR #18 |
 | Rules BR4-BR8 (`src/transform/rules.py`) and three marts (`src/transform/marts.py`: `mart_basket_index`, `mart_ipc_share`, `mart_affordability_vs_ipc`), mart stage in `run_pipeline.py` (stage 5, before the watermark); 9 unit tests | Karim | `feat/marts`, PR #19 |
+| HTTP 202 / empty body treated as "no data": retried with backoff, then `common.NoDataResponse` with a clear message; 4 unit tests | Reem | `fix/http-202`, PR #20 |
 | Dashboard (`dashboard/app.py`, `dashboard/data.py`): 4 stat tiles, 5 filters, charts 1-4, item treemap, governorate map, IPC phase bars, Currency tab (official vs market rate, basket at both rates), Health tab, 6 callbacks incl. click-to-filter; 8 tests | Karim | `feat/dashboard` |
 
 ## Ready next (dependencies already met)
@@ -47,11 +48,11 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
 1. `.github/workflows/ci.yml` (Karim, next): run `pytest` on every push and pull request. The real-data idempotency
    test skips without `data/raw`; everything else (incl. the dashboard tests) runs on fixtures.
-2. `fix/http-202`: HDX answered our client with **HTTP 202 and an empty body** on Nov 25 (see handoff notes). It
-   worked again on Nov 26, but `common.get` still treats a 202 as success; retry it, then fail with a clear message.
-3. `src/nosql/mongo_ipc.py`: MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-4. `ci/daily` (Reem): scheduled pipeline run; `feat/pipeline-monitor` (Reem, addition): Pipeline tab in the
-   dashboard reading `run_log` / `run_stage`, with a run button.
+2. `ci/daily` (Reem, next): GitHub Actions workflow running the pipeline daily, `data/` kept between runs with the
+   Actions cache, logs and warehouse uploaded as an artifact; secrets `HAPI_APP_IDENTIFIER`, `CONTACT_EMAIL`.
+3. `src/nosql/mongo_ipc.py` (Reem): MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+4. `feat/pipeline-monitor` (Reem, addition): Pipeline tab in the dashboard reading `run_log` / `run_stage`, with a
+   run button. The dashboard exists now: extend its Health tab (`dashboard/app.py`, `health_tab` in `build_layout`).
 
 ## Dashboard (Nov 27, `dashboard/`)
 
@@ -381,8 +382,11 @@ price indices do when a basket changes. Settings in `config/basket.yml`:
   empty `text/html` body**, so all extracts fail with `JSONDecodeError`. Plain `curl` to the same URL got JSON, so it
   looks like bot protection reacting to the client, not an outage. We keep the honest User-Agent (project rule);
   do not change it to look like a browser. Next: retry later; if it persists, check HDX's API guidance or contact
-  HDX. `common.get` should treat a 202/empty body as retryable and then fail with a clear message (`fix/http-202`).
-  Transform, tests and load still run on the raw files already on disk.
+  HDX. Transform, tests and load still run on the raw files already on disk. HDX answered normally again on Nov 26.
+  **Fixed Nov 27 (`fix/http-202`):** `common.get` now treats a 202 or an empty success body as "no data": it retries
+  with the usual backoff (1, 2, 4, 8 s) and then raises `common.NoDataResponse` ("... answered 202 Accepted 5 time(s)
+  without data (text/html) ..."). The extract stage records that message in `run_log` / `run_stage` instead of a
+  `JSONDecodeError`. It is a subclass of `requests.HTTPError`, so existing handlers still catch it.
 
 - `scripts/proof_of_sources.py` already pulls WFP, World Bank and RTP; reuse its logic in the extractors
   (it handles the HDX package lookup and the HXL tag row), but call `common.get` / `common.save_raw`.
