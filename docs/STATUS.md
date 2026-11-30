@@ -3,7 +3,7 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Nov 28, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Nov 30, 2026 by Reem · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
 
 ## Milestones
 
@@ -41,6 +41,7 @@ then tells the other person it is their turn.
 | Rules BR4-BR8 (`src/transform/rules.py`) and three marts (`src/transform/marts.py`: `mart_basket_index`, `mart_ipc_share`, `mart_affordability_vs_ipc`), mart stage in `run_pipeline.py` (stage 5, before the watermark); 9 unit tests | Karim | `feat/marts`, PR #19 |
 | HTTP 202 / empty body treated as "no data": retried with backoff, then `common.NoDataResponse` with a clear message; 4 unit tests | Reem | `fix/http-202`, PR #20 |
 | Dashboard (`dashboard/app.py`, `dashboard/data.py`): 4 stat tiles, 5 filters, charts 1-4, item treemap, governorate map, IPC phase bars, Currency tab (official vs market rate, basket at both rates), Health tab, 6 callbacks incl. click-to-filter; 8 tests | Karim | `feat/dashboard` |
+| Scheduled run (`.github/workflows/daily.yml`): weekly cron, Mondays 04:17 UTC + manual run with optional `--full`, `data/` kept in the Actions cache (saved only after success), log and warehouse as artifact, job summary from `run_log` / `run_stage` (`src/load/run_summary.py`); 5 unit tests | Reem | `ci/daily` |
 
 ## Ready next (dependencies already met)
 
@@ -48,11 +49,32 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
 1. `.github/workflows/ci.yml` (Karim, next): run `pytest` on every push and pull request. The real-data idempotency
    test skips without `data/raw`; everything else (incl. the dashboard tests) runs on fixtures.
-2. `ci/daily` (Reem, next): GitHub Actions workflow running the pipeline daily, `data/` kept between runs with the
-   Actions cache, logs and warehouse uploaded as an artifact; secrets `HAPI_APP_IDENTIFIER`, `CONTACT_EMAIL`.
-3. `src/nosql/mongo_ipc.py` (Reem): MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+2. `docs/readme-report-a` (Reem, next): full README (fresh-clone steps, screenshot), `docs/architecture.png`,
+   report sections 2, 3, 4, 8. Karim in parallel: `docs/report-b` (schema.png, sections 5, 6, 7), then slides.
+3. `src/nosql/mongo_ipc.py` (Reem, bonus: drop first if short of time): MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
 4. `feat/pipeline-monitor` (Reem, addition): Pipeline tab in the dashboard reading `run_log` / `run_stage`, with a
    run button. The dashboard exists now: extend its Health tab (`dashboard/app.py`, `health_tab` in `build_layout`).
+
+## Scheduled run (Nov 30, `.github/workflows/daily.yml`)
+
+- **Weekly, not daily (change to the plan's `ci/daily`, decided Nov 30 by Reem):** the course cares about the
+  setup, not daily data, and the sources update monthly at most. File name kept as in the plan. To stop it after
+  the course: Actions -> scheduled pipeline -> ... -> Disable workflow (no commit needed; re-enable the same way).
+  A weekly gap can let the 7-day cache expire, so some runs may be full extractions (correct, a few minutes slower).
+- Triggers: cron `17 4 * * 1` (UTC, Mondays) and **Actions -> scheduled pipeline -> Run workflow** (checkbox for a full run).
+  Scheduled runs only start from `main`, so the schedule is live once this branch is merged.
+- Steps: checkout, Python 3.13 + `pip install -r requirements.txt`, restore `data/` from the newest
+  `pipeline-data-*` cache, `python run_pipeline.py` with the two secrets as environment variables, job summary,
+  save `data/` as a new cache entry **only if the run succeeded**, upload `logs/` + `data/warehouse.duckdb`
+  (artifact `pipeline-<run id>`, 14 days). `concurrency` stops two runs overlapping; 30 min timeout.
+- Why the cache holds all of `data/` (about 24 MB): incremental runs need the raw files and manifest (staging reads
+  the latest raw file per source), `data/state/` (watermarks, HDX `last_modified`) and the warehouse (upserts).
+  Cache entries are immutable, so each run saves a new key and the next restores the newest by prefix.
+- Secrets `HAPI_APP_IDENTIFIER` and `CONTACT_EMAIL` added by Reem on Nov 30 (repository secrets, masked in logs).
+- **To check after merging:** run it once by hand (Actions tab -> Run workflow). The first run has no cache, so it
+  is a full extraction; the second should report WFP/RTP skipped and 0 rows changed. If HDX answers 202 from
+  GitHub's runners (bot protection), the run fails with `NoDataResponse`; do not work around it, note it.
+- `python -m src.load.run_summary` prints the same summary locally.
 
 ## Dashboard (Nov 27, `dashboard/`)
 

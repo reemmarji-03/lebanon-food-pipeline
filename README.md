@@ -75,7 +75,7 @@ config/basket.yml      basket items, thresholds, overlap windows
 src/extract/           common.py, wfp.py, worldbank.py, rtp_fx.py, hapi_ipc.py, watermark.py
 src/transform/         stg_wfp.py, stg_worldbank.py, stg_rtp_fx.py, stg_ipc.py, rules.py, marts.py
 src/quality/           tests.py (data tests T1–T15), quarantine.py
-src/load/              schema.sql, load.py
+src/load/              schema.sql, load.py, run_log.py, run_summary.py
 src/nosql/             mongo_ipc.py (bonus)
 seeds/                 map_commodity.csv, map_market.csv, map_ipc_area.csv, crisis_events.csv, units.csv
 dashboard/              app.py (Dash application), data.py (read-only warehouse queries)
@@ -142,5 +142,22 @@ a fingerprint (row count and row-hash checksum) of every warehouse table. To see
 python run_pipeline.py && python -m src.quality.idempotency     # note the numbers
 python run_pipeline.py && python -m src.quality.idempotency     # same numbers
 ```
+
+### Scheduled run (GitHub Actions)
+
+`.github/workflows/daily.yml` runs `python run_pipeline.py` (incremental) every Monday at 04:17 UTC, and on demand
+from the repository's **Actions** tab (**scheduled pipeline -> Run workflow**, with an optional full run). Weekly
+is enough: the sources update monthly at most. To stop the schedule, use **Disable workflow** on that page.
+
+- `data/` (raw files and manifest, state files, warehouse) is restored from the Actions cache of the last
+  **successful** run and saved again only if the run succeeds, so a failed run is never the next run's starting
+  point. With no cache (first run, or none used for 7 days) the run extracts everything.
+- The job page shows a summary of the run and each stage (`python -m src.load.run_summary`, which also works
+  locally). The log and the warehouse are uploaded as the artifact `pipeline-<run id>` (kept 14 days).
+- A failed run fails the job (exit code 1), and GitHub emails the person whose commit last changed the schedule.
+- Repository secrets needed (Settings -> Secrets and variables -> Actions): `HAPI_APP_IDENTIFIER` and
+  `CONTACT_EMAIL`. They are masked in the logs.
+- GitHub runs schedules only from `main`, may start them a few minutes late, and turns them off after 60 days
+  without activity in the repository.
 
 
