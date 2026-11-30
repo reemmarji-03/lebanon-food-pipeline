@@ -1,0 +1,95 @@
+# Scheduled pipeline run (plan D16: scheduling extension).
+#
+# Runs `python run_pipeline.py` (incremental) once a week, and on demand from the Actions tab
+# ("Run workflow", with an optional full run). data/ (raw files + manifest, watermarks, warehouse) is kept
+# between runs with the Actions cache, so each run only fetches what is new since the last watermark.
+# The run's log and warehouse are uploaded as an artifact; the job page shows a summary of every stage.
+#
+# Needs two repository secrets (Settings -> Secrets and variables -> Actions):
+#   HAPI_APP_IDENTIFIER   HAPI key
+#   CONTACT_EMAIL         contact in the User-Agent (secrets are masked as *** in the logs)
+#
+# Notes:
+# - Cron times are UTC. GitHub runs scheduled workflows only from the default branch (main) and may start
+#   them a few minutes late; it disables the schedule after 60 days without activity in the repository.
+# - The cache is saved only after a successful run, so a failed run never becomes the starting point of the
+#   next one (same rule as the watermark). Caches unused for 7 days are deleted; the next run is then a
+#   full extraction, because there is no watermark (correct, just slower). With a weekly schedule that can
+#   happen on some runs; it only costs a few minutes.
+# - Weekly, not daily: the sources update monthly at most, and this is a course project. To stop the schedule
+#   without deleting this file: Actions tab -> scheduled pipeline -> ... -> Disable workflow (re-enable there).
+
+name: scheduled pipeline
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"          # Mondays 04:17 UTC = 06:17 in Beirut (winter), off the busy top of the hour
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Full extraction (ignore watermarks)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:                      # never two runs writing the same warehouse
+  group: scheduled-pipeline
+  cancel-in-progress: false
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore data/ from the last successful run
+        id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: pipeline-data-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pipeline-data-
+
+      - name: Show the starting point
+        run: |
+          echo "cache restored from: ${{ steps.restore.outputs.cache-matched-key || 'none (first run: full extraction)' }}"
+          cat data/state/watermarks.json 2>/dev/null || echo "no watermarks yet"
+
+      - name: Run the pipeline
+        env:
+          HAPI_APP_IDENTIFIER: ${{ secrets.HAPI_APP_IDENTIFIER }}
+          CONTACT_EMAIL: ${{ secrets.CONTACT_EMAIL }}
+        run: python run_pipeline.py ${{ inputs.full && '--full' || '' }}
+
+      - name: Job summary
+        if: always()
+        run: python -m src.load.run_summary >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save data/ for the next run
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: data
+          key: pipeline-data-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload log and warehouse
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-${{ github.run_id }}
+          path: |
+            logs/
+            data/warehouse.duckdb
+          retention-days: 14
+          if-no-files-found: ignore
