@@ -6,8 +6,14 @@ A data pipeline that follows Lebanese food prices since 2019 through to acute fo
 it extracts four public sources, keeps the raw data untouched, stages, tests and models it in
 DuckDB, and answers the question in a Dash dashboard. One command runs everything.
 
-> **Status:** scaffolding. The structure follows the project plan; modules are stubs and are
-> implemented on the schedule in the plan.
+![Dashboard](docs/images/dashboard.png)
+
+**Headline (Nov 2026 data):** the basket costs about **77 times** its Jan 2019 price in LBP, but only about
+**30 % more** in US dollars at the market rate. Across districts, a steeper rise in food prices was *not*
+clearly linked to a larger share of people in IPC Phase 3+ (correlation 0.07 over 60 district-analyses).
+
+Report: [docs/report.md](docs/report.md) · Plan and decisions: [docs/plan.md](docs/plan.md) ·
+Techniques explained: [docs/concepts.md](docs/concepts.md) · Profiling: [docs/profiling/](docs/profiling/)
 
 ## Question
 
@@ -41,31 +47,26 @@ so it is shown as context only; every USD price uses the RTP market rate.
 
 ## Architecture
 
-ELT in three layers, run end to end by `python run_pipeline.py`:
+![Pipeline architecture](docs/architecture.png)
 
-```
-WFP (CSV) ─┐
-World Bank ┤  extract   ┌──────────────┐ transform ┌─────────┐  test   ┌──────────────┐  load  ┌───────────┐
-RTP FX ────┼──────────► │  data/raw/   │ ────────► │ staging │ ──────► │  quarantine  │ ─────► │  DuckDB   │ ──► Dash
-HAPI IPC ──┘            │ + manifest   │           │ stg_*   │         │  + run_log   │        │ warehouse │
-                        └──────────────┘           └─────────┘         └──────────────┘        └───────────┘
-```
+ELT, run end to end by `python run_pipeline.py` (stops at the first failing stage, exit code 1):
 
 1. **Extract → raw.** Each response is saved exactly as received to `data/raw/<source>/<date>/`
-   with a manifest line (source, URL, time, record count, SHA-256).
-2. **Transform → staging.** One staging table per source; seeds map commodities, markets and
-   IPC areas to shared keys (district P-codes).
-3. **Test.** Data tests T1–T15 run on every run with a severity (stop / quarantine / warn);
-   rows in = rows loaded + rows quarantined.
-4. **Load → warehouse.** `fact_price` (one observed price per commodity, market and month) and
-   `fact_food_insecurity` (one row per IPC area, period, type and phase), sharing `dim_date` and
-   `dim_geography`, plus `dim_commodity`, `dim_ipc_analysis`, `ind_year` and
-   `mart_affordability_vs_ipc`. Loading is idempotent; watermarks are saved only after a
-   successful load.
-5. **Serve.** The Dash app reads only the warehouse.
+   with a manifest line (source, URL, time, record count, SHA-256). Raw files are never edited.
+2. **Staging.** One staging table per source (`stg_wfp`, `stg_rtp_fx`, `stg_worldbank`, `stg_ipc`); seeds
+   map commodities, markets and IPC areas to shared keys (district P-codes).
+3. **Data tests.** T1–T15 run on every run; failing rows go to `quarantine` with the test id and reason,
+   and rows staged = rows passed + rows quarantined.
+4. **Load.** Star schema in DuckDB: `fact_price` (commodity × market × month) and `fact_food_insecurity`
+   (IPC analysis × area × phase), with `dim_date`, `dim_geography`, `dim_commodity`, `dim_ipc_analysis` and
+   `ind_year`. Dimensions are rebuilt, facts upserted: a second run changes nothing.
+5. **Marts.** Rules BR4–BR8 build `mart_basket_index`, `mart_ipc_share` and `mart_affordability_vs_ipc`.
+6. **Watermark.** Saved only after everything above succeeded.
 
-**Extensions:** daily scheduled runs (GitHub Actions) with a run log, continuous integration,
-and MongoDB for the raw HAPI pages (bonus).
+The Dash app reads only the warehouse.
+
+**Extensions:** weekly scheduled runs on GitHub Actions with a run log and job summary, continuous
+integration, and MongoDB for the raw HAPI pages (bonus). Details: [docs/report.md](docs/report.md), section 8.
 
 ## Repository layout
 
@@ -74,37 +75,72 @@ run_pipeline.py        one command: extract, transform, test, load
 config/basket.yml      basket items, thresholds, overlap windows
 src/extract/           common.py, wfp.py, worldbank.py, rtp_fx.py, hapi_ipc.py, watermark.py
 src/transform/         stg_wfp.py, stg_worldbank.py, stg_rtp_fx.py, stg_ipc.py, rules.py, marts.py
-src/quality/           tests.py (data tests T1–T15), quarantine.py
+src/quality/           tests.py (data tests T1–T15), quarantine.py, idempotency.py
 src/load/              schema.sql, load.py, run_log.py, run_summary.py
 src/nosql/             mongo_ipc.py (bonus)
 seeds/                 map_commodity.csv, map_market.csv, map_ipc_area.csv, crisis_events.csv, units.csv
-dashboard/              app.py (Dash application), data.py (read-only warehouse queries)
+dashboard/             app.py (Dash application), data.py (read-only warehouse queries), assets/
 tests/                 pytest unit tests and small fixtures
-scripts/               proof_of_sources.py (proposal: proof of access)
-docs/                  plan, profiling notes, diagrams, report, slides
+scripts/               proof_of_sources.py (proposal), profile_sources.py
+docs/                  report, plan, concepts, STATUS, profiling notes, architecture diagram, images/
 .github/workflows/     ci.yml, daily.yml
 ```
 
 ## How to run
 
-Requires Python 3.11–3.13 (the pinned pandas and DuckDB versions have no builds for 3.14 yet).
+Requires **Python 3.11–3.13** (the pinned pandas and DuckDB versions have no builds for 3.14 yet) and git.
+No database server is needed: the warehouse is a single DuckDB file.
+
+**1. Get the code and install**
 
 ```bash
 git clone https://github.com/reemmarji-03/lebanon-food-pipeline.git
 cd lebanon-food-pipeline
-python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+python3 --version                                        # must be 3.11, 3.12 or 3.13
+python3 -m venv .venv
+source .venv/bin/activate                                # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env                                     # fill in CONTACT_EMAIL and HAPI_APP_IDENTIFIER
-
-python run_pipeline.py            # incremental run
-python run_pipeline.py --full     # full extraction
-python dashboard/app.py           # dashboard at http://127.0.0.1:8050 (after a pipeline run)
-pytest                            # unit tests
 ```
 
-`HAPI_APP_IDENTIFIER` is a free identifier generated once from your app name and email through
-the HAPI `encode_app_identifier` endpoint (see the [HAPI docs](https://hapi.humdata.org/docs)).
-Never commit `.env`, `data/`, `*.duckdb` or `logs/`.
+**2. Add your two settings.** Copy the template and fill it in:
+
+```bash
+cp .env.example .env                                     # Windows: copy .env.example .env
+```
+
+- `CONTACT_EMAIL`: your email. It is sent in the User-Agent header so the data providers can reach you.
+- `HAPI_APP_IDENTIFIER`: a free key for HDX HAPI. Generate it once by opening
+  `https://hapi.humdata.org/api/v2/encode_app_identifier?application=lebanon-food-pipeline&email=<your email>`
+  in a browser (or with the "encode_app_identifier" form in the [HAPI docs](https://hapi.humdata.org/docs))
+  and paste the `encoded_app_identifier` value it returns.
+
+Never commit `.env`, `data/`, `*.duckdb` or `logs/` (all are in `.gitignore`).
+
+**3. Run the pipeline, then the dashboard**
+
+```bash
+python run_pipeline.py --full     # first run: downloads everything (about 7 MB, under a minute)
+python dashboard/app.py           # open http://127.0.0.1:8050 ; stop with Ctrl+C
+```
+
+The run prints each stage and ends with `pipeline done: ...`; its log is in `logs/`. After that, a plain
+`python run_pipeline.py` is incremental and fetches only what is new.
+
+**4. Run the tests**
+
+```bash
+pytest                            # 146 tests, no network needed; one test uses data/raw and skips without it
+```
+
+**Troubleshooting**
+
+| Symptom | Fix |
+| --- | --- |
+| `pip install` fails building pandas or duckdb | You are on Python 3.14; create the venv with 3.13 |
+| `HAPI_APP_IDENTIFIER is not set in .env` | Fill in `.env` (step 2); the file must be in the project folder |
+| `NoDataResponse: ... answered 202 Accepted` | HDX was busy and sent no file after five tries; run again later |
+| Dashboard says the warehouse is missing, or a `mart_*` table does not exist | Run `python run_pipeline.py --full` first (or `python -m src.transform.marts` to rebuild only the marts) |
+| Dashboard errors while the pipeline runs | DuckDB allows one writer; reload the page when the run has finished |
 
 ### Incremental and full runs
 

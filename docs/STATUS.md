@@ -42,6 +42,7 @@ then tells the other person it is their turn.
 | HTTP 202 / empty body treated as "no data": retried with backoff, then `common.NoDataResponse` with a clear message; 4 unit tests | Reem | `fix/http-202`, PR #20 |
 | Dashboard (`dashboard/app.py`, `dashboard/data.py`): 4 stat tiles, 5 filters, charts 1-4, item treemap, governorate map, IPC phase bars, Currency tab (official vs market rate, basket at both rates), Health tab, 6 callbacks incl. click-to-filter; 8 tests | Karim | `feat/dashboard` |
 | Scheduled run (`.github/workflows/daily.yml`): weekly cron, Mondays 04:17 UTC + manual run with optional `--full`, `data/` kept in the Actions cache (saved only after success), log and warehouse as artifact, job summary from `run_log` / `run_stage` (`src/load/run_summary.py`); 5 unit tests | Reem | `ci/daily` |
+| README completed (dashboard screenshot, headline, architecture diagram, fresh-clone steps with HAPI key generation, troubleshooting), `docs/architecture.png` (+ editable `.svg`), `docs/report.md` with sections 2, 3, 4, 8 and placeholders for the rest, screenshots in `docs/images/` | Reem | `docs/readme-report-a` |
 
 ## Ready next (dependencies already met)
 
@@ -49,11 +50,33 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
 1. `.github/workflows/ci.yml` (Karim, next): run `pytest` on every push and pull request. The real-data idempotency
    test skips without `data/raw`; everything else (incl. the dashboard tests) runs on fixtures.
-2. `docs/readme-report-a` (Reem, next): full README (fresh-clone steps, screenshot), `docs/architecture.png`,
-   report sections 2, 3, 4, 8. Karim in parallel: `docs/report-b` (schema.png, sections 5, 6, 7), then slides.
-3. `src/nosql/mongo_ipc.py` (Reem, bonus: drop first if short of time): MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-4. `feat/pipeline-monitor` (Reem, addition): Pipeline tab in the dashboard reading `run_log` / `run_stage`, with a
+2. `docs/report-b` (Karim, next): `docs/schema.png` and sections 5, 6, 7 of `docs/report.md` (replace the
+   placeholder quotes; screenshots go in `docs/images/`, a full-page dashboard capture is already there).
+   Also section 8.4 (CI) together with `ci.yml`.
+3. `fix/readme` (Karim): follow the README on a fresh clone and fix whatever breaks (plan, section 10).
+4. `docs/report-final` (Reem, after report-b): sections 1, 9, 10, remove the placeholders, `docs/report.pdf`.
+5. `src/nosql/mongo_ipc.py` (Reem, bonus: drop first if short of time): MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+6. `feat/pipeline-monitor` (Reem, addition): Pipeline tab in the dashboard reading `run_log` / `run_stage`, with a
    run button. The dashboard exists now: extend its Health tab (`dashboard/app.py`, `health_tab` in `build_layout`).
+
+## Report and README (Nov 30, `docs/report.md`, `README.md`)
+
+- **The report is Markdown, `docs/report.md`**, one file with sections 1-10 (author per section in its table), so
+  the commit history shows who wrote what; `docs/report.pdf` is generated from it in `docs/report-final`.
+  Section titles (decided Nov 30, the plan only numbered them): 1 Question and users, 2 Data sources,
+  3 Architecture, 4 Extraction, 5 Transformation and data quality, 6 Warehouse model, 7 Results, 8 Extensions,
+  9 Contributions, 10 Use of AI tools. Unwritten sections are `>` quotes saying who writes them: replace them.
+- **Images:** `docs/architecture.png` and `docs/schema.png` (names from the plan) in `docs/`; everything else in
+  `docs/images/` (`dashboard.png` for the README, `dashboard-full.png` whole page, `ci-run-1-first.png` and
+  `ci-run-2-rerun.png` = the two GitHub runs of Nov 30). Reference them relative to the file, e.g.
+  `![...](images/x.png)` from the report and `docs/images/x.png` from the README.
+- **Architecture diagram:** `docs/architecture.svg` is the source (plain SVG, editable by hand); the PNG is a
+  1.5x render of it (made with headless Chrome). If you change the SVG, re-render the PNG.
+- Numbers used in sections 2-4 and 8 come from the manifest, `run_log` and the two GitHub runs; profiling
+  correction added: the official rate stayed 1,507.5 only until 2022 and reached 89,500 in 2024.
+- README: "Status: scaffolding" note removed; headline numbers from the Marts findings below; fresh-clone steps
+  now include generating `HAPI_APP_IDENTIFIER` (`/api/v2/encode_app_identifier?application=&email=`, checked
+  Nov 30) and a troubleshooting table. **Karim: please test it on a fresh clone (`fix/readme`).**
 
 ## Scheduled run (Nov 30, `.github/workflows/daily.yml`)
 

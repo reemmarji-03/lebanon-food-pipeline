@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="860" viewBox="0 0 1800 860" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9ca3af"/></marker></defs><rect width="1800" height="860" fill="#ffffff"/><text x="30" y="44" font-size="24" font-weight="700" fill="#1f2937">Lebanese food price pipeline: ELT from four public sources to a DuckDB warehouse and a Dash dashboard</text>
+<text x="30" y="70" font-size="14" fill="#4b5563">One command, python run_pipeline.py, runs the stages in order and stops at the first failure. Arrows show data flow; dashed = state carried to the next run.</text>
+<text x="30" y="108" font-size="13" font-weight="700" fill="#4b5563" letter-spacing="1">SOURCES</text>
+<rect x="30" y="120" width="240" height="95" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="1.6"/>
+<text x="44" y="146" font-size="15" font-weight="700" fill="#1f2937">WFP food prices</text>
+<text x="44" y="170" font-size="13" fill="#1f2937">CSV, found via HDX CKAN API</text>
+<text x="44" y="190" font-size="13" fill="#1f2937">monthly, recent months revised</text>
+<path d="M270,167 L316,165" fill="none" stroke="#9ca3af" stroke-width="2" marker-end="url(#a)"/>
+<rect x="30" y="230" width="240" height="95" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="1.6"/>
+<text x="44" y="256" font-size="15" font-weight="700" fill="#1f2937">RTP exchange rate</text>
+<text x="44" y="280" font-size="13" fill="#1f2937">CSV, found via HDX CKAN API</text>
+<text x="44" y="300" font-size="13" fill="#1f2937">market LBP/USD, every 14 days</text>
+<path d="M270,277 L316,220" fill="none" stroke="#9ca3af" stroke-width="2" marker-end="url(#a)"/>
+<rect x="30" y="340" width="240" height="95" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="1.6"/>
+<text x="44" y="366" font-size="15" font-weight="700" fill="#1f2937">World Bank indicators</text>
+<text x="44" y="390" font-size="13" fill="#1f2937">JSON API, page / per_page</text>
+<text x="44" y="410" font-size="13" fill="#1f2937">CPI, official rate; yearly</text>
+<path d="M270,387 L316,275" fill="none" stroke="#9ca3af" stroke-width="2" marker-end="url(#a)"/>
+<rect x="30" y="450" width="240" height="95" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="1.6"/>
+<text x="44" y="476" font-size="15" font-weight="700" fill="#1f2937">IPC via HDX HAPI</text>
+<text x="44" y="500" font-size="13" fill="#1f2937">JSON API, limit / offset</text>
+<text x="44" y="520" font-size="13" fill="#1f2937">app identifier; few per year</text>
+<path d="M270,497 L316,330" fill="none" stroke="#9ca3af" stroke-width="2" marker-end="url(#a)"/>
+<rect x="320" y="120" width="260" height="250" rx="10" fill="#ffffff" stroke="#374151" stroke-width="1.6"/>
+<text x="334" y="146" font-size="17" font-weight="700" fill="#1f2937">1  Extract</text>
+<text x="334" y="170" font-size="13" font-family="ui-monospace, Menlo, monospace" fill="#4b5563">src/extract/*.py</text>
+<text x="334" y="191" font-size="14" fill="#1f2937">honest User-Agent + contact</text>
+<text x="334" y="212" font-size="14" fill="#1f2937">retry with backoff:</text>
+<text x="334" y="233" font-size="14" fill="#1f2937">    429, 5xx, 202 / empty body</text>
+<text x="334" y="254" font-size="14" fill="#1f2937">HDX files by dataset id</text>
+<text x="334" y="275" font-size="14" fill="#1f2937">skip file if HDX unchanged</text>
+<text x="334" y="296" font-size="14" fill="#1f2937">HAPI from the watermark</text>
+<rect x="630" y="120" width="260" height="250" rx="10" fill="#ffffff" stroke="#374151" stroke-width="1.6"/>
+<text x="644" y="146" font-size="17" font-weight="700" fill="#1f2937">2  Staging</text>
+<text x="644" y="170" font-size="13" font-family="ui-monospace, Menlo, monospace" fill="#4b5563">src/transform/stg_*.py</text>
+<text x="644" y="191" font-size="14" fill="#1f2937">rename, cast, standardise</text>
+<text x="644" y="212" font-size="14" fill="#1f2937">placeholders to NULL</text>
+<text x="644" y="233" font-size="14" fill="#1f2937">keep latest, flag invalid</text>
+<text x="644" y="254" font-size="14" fill="#1f2937">seeds map markets, items</text>
+<text x="644" y="275" font-size="14" fill="#1f2937">    and IPC areas to P-codes</text>
+<text x="644" y="296" font-size="14" fill="#1f2937">never joins or aggregates</text>
+<rect x="940" y="120" width="260" height="250" rx="10" fill="#ffffff" stroke="#374151" stroke-width="1.6"/>
+<text x="954" y="146" font-size="17" font-weight="700" fill="#1f2937">3  Data tests</text>
+<text x="954" y="170" font-size="13" font-family="ui-monospace, Menlo, monospace" fill="#4b5563">src/quality/tests.py</text>
+<text x="954" y="191" font-size="14" fill="#1f2937">T1-T15 on every run</text>
+<text x="954" y="212" font-size="14" fill="#1f2937">severity: stop / quarantine</text>
+<text x="954" y="233" font-size="14" fill="#1f2937">    / warn</text>
+<text x="954" y="254" font-size="14" fill="#1f2937">check: rows staged =</text>
+<text x="954" y="275" font-size="14" fill="#1f2937">    passed + quarantined</text>
+<text x="954" y="296" font-size="14" fill="#1f2937">rows are never dropped</text>
+<rect x="1250" y="120" width="300" height="250" rx="10" fill="#ffffff" stroke="#374151" stroke-width="1.6"/>
+<text x="1264" y="146" font-size="17" font-weight="700" fill="#1f2937">4  Load, 5  Marts</text>
+<text x="1264" y="170" font-size="13" font-family="ui-monospace, Menlo, monospace" fill="#4b5563">src/load/load.py, marts.py</text>
+<text x="1264" y="191" font-size="14" fill="#1f2937">dimensions: CREATE OR REPLACE</text>
+<text x="1264" y="212" font-size="14" fill="#1f2937">facts: upsert, only new or</text>
+<text x="1264" y="233" font-size="14" fill="#1f2937">    changed rows written</text>
+<text x="1264" y="254" font-size="14" fill="#1f2937">marts: rules BR4-BR8</text>
+<text x="1264" y="275" font-size="14" fill="#1f2937">second run changes nothing</text>
+<text x="1264" y="296" font-size="14" fill="#1f2937">    (idempotency test)</text>
+<path d="M580,245 L626,245" fill="none" stroke="#9ca3af" stroke-width="2" marker-end="url(#a)"/>
+<path d="M890,245 L936,245" fill="none" stroke="#9ca3af" stroke-width="2" marker-end="url(#a)"/>
+<path d="M1200,245 L1246,245" fill="none" stroke="#9ca3af" stroke-width="2" marker-end="url(#a)"/>
+<rect x="320" y="410" width="260" height="130" rx="10" fill="#f3f4f6" stroke="#6b7280" stroke-width="1.6"/>
+<text x="334" y="436" font-size="15" font-weight="700" fill="#1f2937">data/raw/</text>
+<text x="334" y="460" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="#4b5563">&lt;source&gt;/&lt;date&gt;/&lt;file&gt;</text>
+<text x="334" y="480" font-size="13" fill="#1f2937">manifest.csv: URL, time,</text>
+<text x="334" y="500" font-size="13" fill="#1f2937">    records, SHA-256</text>
+<rect x="630" y="410" width="260" height="130" rx="10" fill="#f3f4f6" stroke="#6b7280" stroke-width="1.6"/>
+<text x="644" y="436" font-size="15" font-weight="700" fill="#1f2937">Staging tables</text>
+<text x="644" y="460" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="#4b5563">stg_wfp  stg_rtp_fx</text>
+<text x="644" y="480" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="#4b5563">stg_worldbank  stg_ipc</text>
+<text x="644" y="500" font-size="13" fill="#1f2937">in DuckDB</text>
+<rect x="940" y="410" width="260" height="60" rx="10" fill="#ecfdf3" stroke="#2f9e66" stroke-width="1.6"/>
+<text x="954" y="436" font-size="15" font-weight="700" fill="#1f2937">valid_wfp, valid_ipc</text>
+<rect x="940" y="480" width="260" height="60" rx="10" fill="#fdecec" stroke="#d14343" stroke-width="1.6"/>
+<text x="954" y="506" font-size="15" font-weight="700" fill="#1f2937">quarantine</text>
+<text x="1060" y="506" font-size="13" fill="#4b5563">test id + reason</text>
+<rect x="1250" y="410" width="300" height="200" rx="10" fill="#e8f1fb" stroke="#2f6fb5" stroke-width="1.6"/>
+<text x="1264" y="436" font-size="15" font-weight="700" fill="#1f2937">DuckDB warehouse</text>
+<text x="1264" y="460" font-size="13" fill="#1f2937">facts: fact_price</text>
+<text x="1264" y="480" font-size="13" fill="#1f2937">    fact_food_insecurity</text>
+<text x="1264" y="500" font-size="13" fill="#1f2937">dims: dim_date  dim_geography</text>
+<text x="1264" y="520" font-size="13" fill="#1f2937">    dim_commodity  dim_ipc_analysis</text>
+<text x="1264" y="540" font-size="13" fill="#1f2937">    ind_year</text>
+<text x="1264" y="560" font-size="13" fill="#1f2937">marts: basket_index  ipc_share</text>
+<text x="1264" y="580" font-size="13" fill="#1f2937">    affordability_vs_ipc</text>
+<path d="M450.0,370 L450.0,406" fill="none" stroke="#9ca3af" stroke-width="2" marker-end="url(#a)"/>
+<path d="M760.0,370 L760.0,406" fill="none" stroke="#9ca3af" stroke-width="2" marker-end="url(#a)"/>
+<path d="M1070.0,370 L1070.0,406" fill="none" stroke="#9ca3af" stroke-width="2" marker-end="url(#a)"/>
+<path d="M1400.0,370 L1400.0,406" fill="none" stroke="#9ca3af" stroke-width="2" marker-end="url(#a)"/>
+<path d="M580,475 L626,320" fill="none" stroke="#9ca3af" stroke-width="2" marker-end="url(#a)"/>
+<rect x="1600" y="120" width="170" height="250" rx="10" fill="#ffffff" stroke="#374151" stroke-width="1.6"/>
+<text x="1614" y="146" font-size="17" font-weight="700" fill="#1f2937">Dashboard</text>
+<text x="1614" y="170" font-size="13" font-family="ui-monospace, Menlo, monospace" fill="#4b5563">dashboard/app.py</text>
+<text x="1614" y="191" font-size="14" fill="#1f2937">Dash, read-only</text>
+<text x="1614" y="212" font-size="14" fill="#1f2937">charts Q1-Q5</text>
+<text x="1614" y="233" font-size="14" fill="#1f2937">governorate map</text>
+<text x="1614" y="254" font-size="14" fill="#1f2937">Currency tab</text>
+<text x="1614" y="275" font-size="14" fill="#1f2937">Health tab</text>
+<path d="M1550,510 L1575,510 L1575,245 L1596,245" fill="none" stroke="#9ca3af" stroke-width="2" marker-end="url(#a)"/>
+<text x="1600" y="400" font-size="13" fill="#4b5563">NGO analysts, targeting</text>
+<text x="1600" y="418" font-size="13" fill="#4b5563">teams, journalists</text>
+<path d="M1400,610 L1400,650 L450,650 L450,544" fill="none" stroke="#c98a12" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#a)"/>
+<text x="600" y="640" font-size="14" fill="#1f2937"><tspan font-weight="700">data/state/watermarks.json</tspan>: latest month / analysis actually loaded, saved only after a successful load; never moves back</text>
+<text x="600" y="670" font-size="13" fill="#4b5563">next run: WFP and RTP staged from the watermark minus 3 months (revisions), HAPI asked only for newer analyses, World Bank reloaded in full</text>
+<text x="30" y="692" font-size="13" font-weight="700" fill="#4b5563" letter-spacing="1">RUNNING AND MONITORING</text>
+<rect x="30.0" y="700" width="420.0" height="140" rx="10" fill="#fff7e6" stroke="#c98a12" stroke-width="1.6"/>
+<text x="44.0" y="726" font-size="16" font-weight="700" fill="#1f2937">run_pipeline.py</text>
+<text x="44.0" y="750" font-size="14" fill="#1f2937">extract, staging, tests, load,</text>
+<text x="44.0" y="771" font-size="14" fill="#1f2937">mart, watermark</text>
+<text x="44.0" y="792" font-size="14" fill="#1f2937">stops at the first failure,</text>
+<text x="44.0" y="813" font-size="14" fill="#1f2937">exit code 1; log in logs/</text>
+<rect x="470.0" y="700" width="420.0" height="140" rx="10" fill="#fff7e6" stroke="#c98a12" stroke-width="1.6"/>
+<text x="484.0" y="726" font-size="16" font-weight="700" fill="#1f2937">run_log + run_stage</text>
+<text x="484.0" y="750" font-size="14" fill="#1f2937">one row per run and per stage:</text>
+<text x="484.0" y="771" font-size="14" fill="#1f2937">status, times, rows, error</text>
+<text x="484.0" y="792" font-size="14" fill="#1f2937">read by the Health tab and</text>
+<text x="484.0" y="813" font-size="14" fill="#1f2937">the Actions job summary</text>
+<rect x="910.0" y="700" width="420.0" height="140" rx="10" fill="#fff7e6" stroke="#c98a12" stroke-width="1.6"/>
+<text x="924.0" y="726" font-size="16" font-weight="700" fill="#1f2937">GitHub Actions schedule</text>
+<text x="924.0" y="750" font-size="14" fill="#1f2937">weekly cron + Run workflow</text>
+<text x="924.0" y="771" font-size="14" fill="#1f2937">secrets from GitHub, not files</text>
+<text x="924.0" y="792" font-size="14" fill="#1f2937">data/ cached only after success</text>
+<text x="924.0" y="813" font-size="14" fill="#1f2937">log + warehouse as artifact</text>
+<rect x="1350.0" y="700" width="420.0" height="140" rx="10" fill="#fff7e6" stroke="#c98a12" stroke-width="1.6"/>
+<text x="1364.0" y="726" font-size="16" font-weight="700" fill="#1f2937">Tests (pytest)</text>
+<text x="1364.0" y="750" font-size="14" fill="#1f2937">unit tests on every module</text>
+<text x="1364.0" y="771" font-size="14" fill="#1f2937">idempotency: full pipeline</text>
+<text x="1364.0" y="792" font-size="14" fill="#1f2937">run twice, table fingerprints</text>
+<text x="1364.0" y="813" font-size="14" fill="#1f2937">must be identical</text></svg>
