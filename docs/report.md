@@ -259,13 +259,31 @@ and one row per stage to `run_stage` (status, times, row count, a one-line detai
 interrupted with Ctrl+C is marked `failed` rather than left `running`. Bookkeeping uses short connections
 and can never break the data run: if a log write fails, the pipeline only logs a warning.
 
-Three places read these tables: the dashboard's **Health** tab (last 20 runs, failures in red, quarantined
+Three places read these tables: the **Health** tab of the dashboard's Data engineering page (last 20 runs, failures in red, quarantined
 rows by source and test), the GitHub job summary shown above (`python -m src.load.run_summary`), and plain
 SQL:
 
 ```sql
 SELECT run_id, status, rows_extracted, rows_loaded, rows_quarantined, error FROM run_log ORDER BY run_id DESC;
 ```
+
+**Pipeline monitor.** The operational views are kept apart from the results: the dashboard itself shows only
+the analysis, and a separate **Data engineering** page (`/engineering`, linked from the header) holds the
+**Pipeline** and **Health** tabs. The Pipeline tab shows the run as it happens and lets you start one. The
+six stages appear as boxes coloured by status (green done, amber running, red failed with its error, grey not
+reached), with row counts and seconds; below them are the log as it is written, the watermarks, the latest raw
+download per source, the next scheduled run and the history of all runs. **Run now** and **Full run** start
+`run_pipeline.py` in the background; a second click while a run is going is refused.
+
+The live view had to work around a DuckDB property we measured: while one process writes the file, no other
+process can open it, not even read-only, and a reader blocks a writer the same way. Polling the warehouse
+during a run could therefore have made the run itself fail. So the run tracker also writes a small status file,
+`logs/run_status.json`, replaced atomically on every stage change, and the live parts read that file and the
+log; the warehouse is read for history only when no run is going. Every connection, in the pipeline and the
+dashboard, also waits up to 10 seconds for a lock to clear instead of failing at once (`load.open_db`). A run
+whose process disappears while marked running (killed or crashed) is shown as **interrupted**.
+
+![Pipeline tab during a real full run: extract running, later stages not reached](images/pipeline-monitor-running.png)
 
 ### 8.3 Idempotency proof
 

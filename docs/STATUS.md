@@ -43,6 +43,7 @@ then tells the other person it is their turn.
 | Dashboard (`dashboard/app.py`, `dashboard/data.py`): 4 stat tiles, 5 filters, charts 1-4, item treemap, governorate map, IPC phase bars, Currency tab (official vs market rate, basket at both rates), Health tab, 6 callbacks incl. click-to-filter; 8 tests | Karim | `feat/dashboard` |
 | Scheduled run (`.github/workflows/daily.yml`): weekly cron, Mondays 04:17 UTC + manual run with optional `--full`, `data/` kept in the Actions cache (saved only after success), log and warehouse as artifact, job summary from `run_log` / `run_stage` (`src/load/run_summary.py`); 5 unit tests | Reem | `ci/daily` |
 | README completed (dashboard screenshot, headline, architecture diagram, fresh-clone steps with HAPI key generation, troubleshooting), `docs/architecture.png` (+ editable `.svg`), `docs/report.md` with sections 2, 3, 4, 8 and placeholders for the rest, screenshots in `docs/images/` | Reem | `docs/readme-report-a` |
+| Pipeline monitor: separate **Data engineering** page `/engineering` with tabs Pipeline (`dashboard/monitor.py`) and Health (moved from the results page): live stage flow, log tail, run buttons, watermarks / raw files / next schedule, run history; live status file `logs/run_status.json` (`RunTracker`); lock wait `load.open_db` used by pipeline, dashboard and run summary; `tests/conftest.py` keeps tests out of `logs/`; 21 tests | Reem | `feat/pipeline-monitor` |
 
 ## Ready next (dependencies already met)
 
@@ -56,8 +57,40 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 3. `fix/readme` (Karim): follow the README on a fresh clone and fix whatever breaks (plan, section 10).
 4. `docs/report-final` (Reem, after report-b): sections 1, 9, 10, remove the placeholders, `docs/report.pdf`.
 5. `src/nosql/mongo_ipc.py` (Reem, bonus: drop first if short of time): MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
-6. `feat/pipeline-monitor` (Reem, addition): Pipeline tab in the dashboard reading `run_log` / `run_stage`, with a
-   run button. The dashboard exists now: extend its Health tab (`dashboard/app.py`, `health_tab` in `build_layout`).
+
+## Pipeline monitor (Nov 30, `dashboard/monitor.py`)
+
+- **Two pages (Reem's choice, Nov 30): results and engineering kept apart.** `/` shows only the results (tabs
+  Prices and hunger, Currency); `/engineering` ("Pipeline" button top right, "Dashboard" button to go
+  back) has tabs **Pipeline** (the monitor) and **Health** (Karim's tab, content unchanged, moved into
+  `health_tab()`). Routing: `dcc.Location` + `show_page` callback -> `page_for(pathname)`; the app now uses
+  `suppress_callback_exceptions=True` because each page holds only its own components. Each page is rebuilt on
+  every visit, so going back to `/` after a run shows the new data. The monitor's 1.5 s timer exists only on
+  `/engineering`, so the results page does not poll.
+- Results stat tile "Last successful run / N runs logged" became **"Data last refreshed"** (date of the latest
+  successful run): run counts belong on the engineering page.
+- No warehouse: `/` says so and links to `/engineering`, where the first run can be started.
+- **Why a status file:** measured Nov 30 with DuckDB 1.1.3: while one process has the warehouse open for writing,
+  another cannot open it even read-only (`IOException: Could not set lock`), and a reader blocks a writer the same
+  way. Polling the warehouse during a run could have made a stage fail. So `RunTracker` mirrors every change to
+  `logs/run_status.json` (atomic replace), and the live parts (banner, current flow, log) read that file and the
+  log file every 1.5 s. History (run list, chart, earlier runs' flows) reads `run_log` / `run_stage` only when the
+  status is not `running`.
+- **`load.open_db(path, read_only, wait=10)`** (new): `duckdb.connect` that retries for up to 10 s while the file
+  is locked, raises any other error at once. `load.connect`, `dashboard/data.query` and `run_summary` use it, so
+  the dashboard and the pipeline no longer fail when they touch the file at the same moment.
+- Run buttons: `monitor.start_run(full)` starts `python run_pipeline.py [--full]` from the project folder in its own
+  process group, output discarded (the pipeline writes its own log). Refused while a run from this page is alive
+  or the status file says `running` with a live process id. A `running` status whose process is gone is shown as
+  **interrupted** (Ctrl+C is already recorded as failed; this catches kill -9 or a crash).
+- Checked for real on Nov 30: a run started through `start_run` went extract -> ... -> watermark live and ended
+  `success`; a second click was refused. Screenshots: `docs/images/pipeline-monitor.png` (idle),
+  `pipeline-monitor-running.png` (real full run `20261130T110555Z` caught in extract; it then succeeded).
+- **Demo idea:** to show a failure live, set a wrong `HAPI_APP_IDENTIFIER` in `.env`, click Run now: extract turns red
+  with HAPI's message, later stages stay grey, watermarks do not move. Put the right value back afterwards.
+- Log lines are in local time (the pipeline's log format); everything else on the tab is UTC.
+- `tests/conftest.py` (new, autouse) points `common.LOGS` at a temporary folder for every test: before it, the
+  tracker tests wrote `run_status.json` into the real `logs/`.
 
 ## Report and README (Nov 30, `docs/report.md`, `README.md`)
 
