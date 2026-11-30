@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import duckdb
 import pandas as pd
 
 from src.extract import common
+from src.load import load
 
 WAREHOUSE: Path = common.WAREHOUSE
 EVENTS = common.ROOT / "seeds" / "crisis_events.csv"
@@ -24,7 +24,7 @@ def available() -> bool:
 
 
 def query(sql: str, params: list | None = None) -> pd.DataFrame:
-    con = duckdb.connect(str(WAREHOUSE), read_only=True)
+    con = load.open_db(WAREHOUSE, read_only=True)       # waits briefly if the pipeline is writing
     try:
         return con.execute(sql, params or []).df()
     finally:

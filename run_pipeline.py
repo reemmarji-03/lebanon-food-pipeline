@@ -232,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     shown = log_path.relative_to(common.ROOT) if log_path.is_relative_to(common.ROOT) else log_path
     log.info("pipeline start (full=%s), log file %s", args.full, shown)
 
-    tracker = RunTracker(run_id, args.full)
+    tracker = RunTracker(run_id, args.full, log_file=str(log_path))
     tracker.start()
     totals: dict[str, int] = {}
     try:
