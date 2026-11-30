@@ -12,9 +12,8 @@ from __future__ import annotations
 
 import sys
 
-import duckdb
-
 from src.extract import common
+from src.load import load
 
 STAGE_ICON = {"success": "✅", "failed": "❌", "running": "⏳"}
 
@@ -58,7 +57,7 @@ def main() -> int:
     if not common.WAREHOUSE.exists():
         print("## Pipeline run\n\nNo warehouse file: the pipeline did not get far enough to create it.")
         return 0
-    con = duckdb.connect(str(common.WAREHOUSE), read_only=True)
+    con = load.open_db(common.WAREHOUSE, read_only=True)
     try:
         print(latest_run_markdown(con))
     finally:

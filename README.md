@@ -126,6 +126,15 @@ python dashboard/app.py           # open http://127.0.0.1:8050 ; stop with Ctrl+
 The run prints each stage and ends with `pipeline done: ...`; its log is in `logs/`. After that, a plain
 `python run_pipeline.py` is incremental and fetches only what is new.
 
+The dashboard shows only the results. The pipeline side is on a separate page, **Data engineering**
+(the **Pipeline** button at the top right, or http://127.0.0.1:8050/engineering), with two tabs:
+
+- **Pipeline:** a live monitor. The six stages as coloured boxes (green done, amber running, red failed, grey not
+  reached) with rows, seconds and the error; the log as it is written; watermarks and raw files; run history; and
+  **Run now** / **Full run** buttons that start the pipeline in the background (one run at a time). On a fresh
+  clone with no warehouse yet, start the first run here.
+- **Health:** the last runs from `run_log` and the rows held in quarantine, by data test.
+
 **4. Run the tests**
 
 ```bash

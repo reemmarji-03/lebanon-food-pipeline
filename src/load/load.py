@@ -16,6 +16,7 @@ Run:  python -m src.load.load     creates data/warehouse.duckdb, loads the dimen
 from __future__ import annotations
 
 import logging
+import time
 from datetime import date
 from pathlib import Path
 
@@ -57,7 +58,32 @@ def connect(path: Path | str | None = None) -> duckdb.DuckDBPyConnection:
     path = path or common.WAREHOUSE
     if str(path) != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    return duckdb.connect(str(path))
+    return open_db(path)
+
+
+LOCK_WAIT_SECONDS = 10.0
+_sleep = time.sleep  # replaced in unit tests
+
+
+def open_db(path: Path | str, read_only: bool = False, wait: float = LOCK_WAIT_SECONDS) -> duckdb.DuckDBPyConnection:
+    """duckdb.connect, waiting up to `wait` seconds while another process holds the file.
+
+    DuckDB lets one process write a file, and while it does no other process can open it, not even read-only
+    (and a reader blocks a writer the same way). The dashboard reads the warehouse while the pipeline may be
+    running (pipeline monitor, run button), and every connection on both sides is short, so waiting a moment
+    is enough. Any other error, or a lock still held after `wait`, is raised.
+    """
+    deadline = time.monotonic() + wait
+    delay = 0.05
+    while True:
+        try:
+            return duckdb.connect(str(path), read_only=read_only)
+        except duckdb.IOException as exc:
+            if "lock" not in str(exc).lower() or time.monotonic() >= deadline:
+                raise
+            log.debug("warehouse locked by another process, retrying in %.2f s", delay)
+            _sleep(delay)
+            delay = min(delay * 2, 0.5)
 
 
 def _migrate(con: duckdb.DuckDBPyConnection) -> None:
