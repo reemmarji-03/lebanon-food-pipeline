@@ -1,0 +1,302 @@
+# Lebanese Food Price Pipeline: Project Report
+
+DSC 620 Data Engineering, Lebanese American University · Reem Marji and Karim Hallal · Fall 2026
+
+Repository: <https://github.com/reemmarji-03/lebanon-food-pipeline>
+
+| # | Section | Author |
+| --- | --- | --- |
+| 1 | Question and users | Reem |
+| 2 | Data sources | Reem |
+| 3 | Architecture | Reem |
+| 4 | Extraction | Reem |
+| 5 | Transformation and data quality | Karim |
+| 6 | Warehouse model | Karim |
+| 7 | Results | Karim |
+| 8 | Extensions: scheduling, monitoring, idempotency proof | Reem |
+| 9 | Contributions | Reem |
+| 10 | Use of AI tools | Reem |
+
+---
+
+## 1. Question and users
+
+> To be written in `docs/report-final` (Reem): the main question, sub-questions Q1–Q5, users and the decision each
+> one makes (plan, section 1).
+
+---
+
+## 2. Data sources
+
+The pipeline combines four public sources of two kinds: two files located through an API, and two APIs read
+page by page. Three of them change over time and are extracted incrementally.
+
+| Source | Kind and access | Grain | Size (Nov 2026) | Updates | Extraction | Terms |
+| --- | --- | --- | --- | --- | --- | --- |
+| [WFP food prices for Lebanon](https://data.humdata.org/dataset/wfp-food-prices-for-lebanon) | CSV file, located through the HDX CKAN API by dataset id | market × commodity × unit × price type × month | 40,702 price rows (Aug 2012 – Aug 2026) and a 27-row market list | Monthly; recent months are revised | Incremental | HDX open licence |
+| [World Bank Real Time Prices, Lebanon](https://data.humdata.org/dataset/lebanon-real-time-prices) (currency file) | CSV file, located through the HDX CKAN API by dataset id | market × month | 4,928 rows, 28 markets (Jan 2012 – Aug 2026) | Every 14 days | Incremental | CC BY |
+| [World Bank Indicators API](https://datahelpdesk.worldbank.org/knowledgebase/articles/889392): `FP.CPI.TOTL.ZG`, `PA.NUS.FCRF` | JSON API, `page` / `per_page` pagination | country × indicator × year | 132 records (66 years × 2 indicators) | Yearly | Full reload | CC BY 4.0 |
+| [IPC acute food insecurity via HDX HAPI](https://hapi.humdata.org/docs) (`/api/v2/food-security-nutrition-poverty/food-security`) | JSON API, `limit` / `offset` pagination, free `app_identifier` | analysis period × area × phase × type (current / projection) | 1,721 rows | A few analyses a year | Incremental | IPC data via HDX, cited |
+
+**Why these four.** WFP gives the prices: one observed price per market, item and month, which is the only
+source with district detail. Prices in Lebanese pounds (LBP) mean little after 2019 without the exchange
+rate, so the RTP file supplies the **market** rate for each month. The World Bank supplies yearly consumer
+price inflation (to ask whether food followed general prices) and the official rate (as context only). IPC
+supplies the outcome: the share of people in crisis or worse (Phase 3+) by district and analysis period.
+All four share either the month or the district P-code, which is what makes them joinable.
+
+**What profiling showed** (details in `docs/profiling/`):
+
+- **WFP.** Mixed units (KG, 900 G, 5 L, 30 pcs) that must be converted before prices compare; `priceflag`
+  distinguishes actual, aggregate and forecast prices, and `pricetype` retail from wholesale; a second
+  header row of HXL tags (`#date`) must be dropped. WFP changed its item list in 2021–2022, so only three
+  items run across the whole period, which led to the two chain-linked baskets (D2). From **June 2023** WFP
+  prices food in only 8 markets, one per governorate; the other 19 keep only fuel.
+- **Exchange rate.** The official rate stayed at 1,507.5 LBP per USD until 2022, while the market rate
+  averaged about 31,700 that year; the official rate only caught up (89,500) in 2024. Converting with the
+  official rate makes food look up to 29 times more expensive in dollars than it was (Dec 2022). Every USD
+  figure therefore uses the RTP market rate (D5, BR2); the official rate is shown on the Currency tab as
+  evidence of the trap.
+- **IPC.** All 26 districts have P-codes in the current analyses of Sep 2022, May 2023, Oct 2023 and
+  Oct 2024 (16 in Apr 2025). Later analyses merge districts into areas with the placeholder code
+  `LBN-XXX-XXX`; one merged area (Rachaya & Hasbaya) spans two governorates, and from the Nov 2025 analysis
+  onward Lebanon is reported only as "Group 1" to "Group 7" with no district list. These cannot be placed on
+  the map honestly, so they go to quarantine (D12) and only the national rows of those analyses load.
+- **World Bank.** Clean, one value per year from 1960 to 2025. Inflation is turned into a yearly CPI index
+  (2019 = 100) and joined to months by year (D8), which the dashboard states.
+
+---
+
+## 3. Architecture
+
+![Pipeline architecture](architecture.png)
+
+The pipeline is **ELT**: data is extracted and stored unchanged first, then transformed inside the
+warehouse. One command, `python run_pipeline.py`, runs every stage in order and stops at the first failure
+with exit code 1:
+
+1. **Extract → raw.** Each source module saves every response exactly as received under
+   `data/raw/<source>/<date>/` and adds a line to `data/raw/manifest.csv` (source, URL, retrieval time,
+   record count, bytes, SHA-256). Raw files are never edited, so any later step can be re-run from them and
+   the checksum proves they are untouched (section 4).
+2. **Staging.** One staging table per source (`stg_wfp`, `stg_rtp_fx`, `stg_worldbank`, `stg_ipc`) in six
+   fixed steps: rename, cast, standardise, placeholders to NULL, keep the latest version, flag invalid rows.
+   Staging never joins or aggregates. Seed tables map WFP markets, WFP commodities and IPC areas to shared
+   keys (district P-codes and commodity slugs).
+3. **Data tests.** Tests T1–T15 run on every run. A failing row is never dropped: it goes to `quarantine`
+   with its test id and reason, and the run checks that rows staged = rows passed + rows quarantined.
+4. **Load.** Dimensions are rebuilt; facts are upserted on their primary keys, writing only rows that are new
+   or changed. A second run therefore changes nothing (proved in section 8.3).
+5. **Marts.** Business rules BR4–BR8 build three tables the dashboard reads directly.
+6. **Watermark.** Only after all of the above succeed, the latest month and IPC analysis actually loaded are
+   saved, so the next run knows where to start (section 4.4).
+
+The Dash dashboard reads only the warehouse, through short read-only connections.
+
+**Technology choices.** Python with `requests` and `pandas` for extraction and staging; **DuckDB** as the
+warehouse (D9): a single file, no server to install, fast analytical SQL, and it reads pandas frames
+directly. **Dash/Plotly** for the dashboard. **GitHub Actions** for the schedule. All versions are pinned
+in `requirements.txt`.
+
+**Design properties the code enforces**, each with a test:
+
+| Property | How |
+| --- | --- |
+| Raw data is immutable and traceable | Saved before parsing; SHA-256 in the manifest; new file per download |
+| No row is silently lost | Quarantine with test id and reason; row-accounting check stops the run if counts disagree |
+| Re-runs are safe | `CREATE OR REPLACE` for dimensions and marts, upsert of changed rows for facts |
+| Incremental runs never skip data | Watermark read back from the warehouse and saved only after a successful load |
+| Secrets stay out of the repository | Read from `.env` locally and from GitHub secrets in Actions; the HAPI key is removed from manifest URLs |
+| Every run is recorded | `run_log` (one row per run) and `run_stage` (one row per stage) |
+
+**Repository layout.** `src/extract/` (one module per source plus the shared HTTP client and watermarks),
+`src/transform/` (staging, rules, marts), `src/quality/` (data tests, quarantine, idempotency fingerprint),
+`src/load/` (schema, loads, run log), `seeds/` (hand-built mapping tables), `dashboard/`, `tests/`
+(146 pytest tests), `.github/workflows/` and `docs/`.
+
+---
+
+## 4. Extraction
+
+### 4.1 Shared HTTP client
+
+All four extractors use one client, `src/extract/common.py`, so every request follows the same rules:
+
+- **Honest User-Agent.** Each request identifies the project and a contact address
+  (`DSC620-LAU-student-project (course project; contact: …)`), read from `CONTACT_EMAIL` in `.env`.
+- **Retries with exponential backoff** on HTTP 429 and 5xx: up to four retries after 1, 2, 4 and 8 seconds,
+  honouring the server's `Retry-After` header (capped at 60 s).
+- **Fail fast on other 4xx.** A 400, 401, 403 or 404 will not fix itself, so the run fails immediately with
+  the server's own message (for example HAPI's explanation of a missing `app_identifier`).
+- **"Accepted" is not data.** During development HDX sometimes answered HTTP 202 Accepted with an empty
+  body instead of the file, which a naive client would have saved as an empty CSV. The client treats a 202
+  or an empty body as "no data yet", retries with the same backoff, and then fails with a clear
+  `NoDataResponse` message rather than storing nothing as if it were data. It never disguises itself to get
+  around a server's protection.
+
+### 4.2 Raw layer and manifest
+
+Every response is written to disk **before** it is parsed, exactly as received: CSV bytes for HDX files,
+the JSON page for the APIs. Each file gets one manifest line:
+
+| source | url | retrieved_at_utc | records | bytes | sha256 | file |
+| --- | --- | --- | --- | --- | --- | --- |
+| hapi_ipc | `https://hapi.humdata.org/api/v2/food-security-nutrition-poverty/food-security?location_code=LBN&output_format=json&limit=1000&offset=1000` | 2026-11-25T18:52:14+00:00 | 721 | 296287 | `ae0c1f1d…a3d89a6` | `data/raw/hapi_ipc/2026-11-25/LBN_food_security_p2_185214Z.json` |
+
+This is page 2 of the first full HAPI pull (rows 1,001 to 1,721). The HAPI key is removed from the URL before it is written, so the manifest can be shared. Files are never
+overwritten; each download adds a new timestamped file, and staging reads the latest one per source. On
+Nov 30 the raw layer held 50 files (9.6 MB) from all runs so far.
+
+### 4.3 Per-source extraction
+
+| Source | How it is located | Pagination | Incremental strategy |
+| --- | --- | --- | --- |
+| WFP prices and markets | CKAN `package_show` on dataset id `wfp-food-prices-for-lebanon`; the CSVs are chosen by name from the resource list, never by a hard-coded download URL | None (one file) | Downloaded only when HDX reports a new `last_modified` for the file (kept in `data/state/hdx_last_modified.json`); staging then keeps only the months from the watermark minus 3 |
+| RTP exchange rate | CKAN `package_show` on `lebanon-real-time-prices`; only the currency file | None | Same as WFP |
+| World Bank | Fixed API endpoint per indicator | `page` / `per_page`: page 1 returns `pages` in its metadata, then the loop requests up to the last page. `per_page` is set to 50, so each indicator takes 2 pages and the loop is really exercised | None: always a full reload (132 records); revised values replace old ones on load |
+| HAPI IPC | Fixed API endpoint, `location_code=LBN` | `limit` / `offset`: HAPI returns no total count, so the loop asks for the next offset until a page has fewer than `limit` (1,000) rows; 1,721 rows = 2 pages | `start_date` = the watermark: HAPI is asked only for analyses starting on or after the latest one loaded |
+
+Each page is saved as its own raw file as soon as it arrives, so a failure on page 2 keeps page 1.
+
+### 4.4 Watermarks: what "incremental" means here
+
+The watermarks live in `data/state/watermarks.json`, for example
+`{"wfp": "2026-08", "rtp_fx": "2026-08", "hapi_ipc": "2026-09-01"}`. Three rules make them safe:
+
+1. **They are read back from the warehouse**, not from the files downloaded: the latest month in
+   `fact_price`, the latest month whose market rate was actually used, and the latest *current* IPC analysis
+   loaded. A month that was downloaded but failed a test does not move the watermark.
+2. **They are saved only after the load succeeds** (the last stage of the run). If a run fails halfway,
+   the watermark stays where it was and the next run fetches the same data again. A watermark never moves
+   backwards.
+3. **Overlap.** WFP revises recent months, so incremental runs re-stage the last 3 months before the
+   watermark, and the upsert replaces the revised prices. IPC projections are left out of the HAPI
+   watermark on purpose: a projection starts months in the future, and using it would make the next run
+   skip a new current analysis that starts earlier.
+
+With no watermark (first run, new machine, or `--full`), every source is extracted in full.
+
+### 4.5 Failures and evidence
+
+If one source fails, the other extractors still run, but the pipeline exits with status 1 before staging,
+records the failed stage and error in `run_stage` and `run_log`, and leaves the watermarks untouched.
+
+| Run | Where | Extracted | Notes |
+| --- | --- | --- | --- |
+| `20261126T102959Z` | Laptop, incremental | WFP 0, RTP 0, World Bank 132, HAPI 112 | WFP and RTP unchanged on HDX, so skipped; HAPI returned only analyses from the 2026-09-01 watermark |
+| `20261130T101517Z` | GitHub Actions, first run (no cache) | WFP 40,729, RTP 4,928, World Bank 132, HAPI 1,721 | No watermark yet, so a full extraction; 7.2 s |
+| `20261130T101823Z` | GitHub Actions, second run | WFP 0, RTP 0, World Bank 132, HAPI 112 | Same as the laptop run three days earlier |
+
+The extraction code has 35 unit tests (HTTP retries and failures, 202 handling, both pagination loops,
+manifest writing, key redaction, skip-if-unchanged and watermark rules), all run against fake responses,
+so they need no network.
+
+---
+
+## 5. Transformation and data quality
+
+> To be written in `docs/report-b` (Karim): staging steps per source, rules BR1–BR8, data tests T1–T15 and
+> quarantine counts with real numbers.
+
+---
+
+## 6. Warehouse model
+
+> To be written in `docs/report-b` (Karim): star schema (`docs/schema.png`), grain and keys of each table, row
+> counts.
+
+---
+
+## 7. Results
+
+> To be written in `docs/report-b` (Karim): answers to Q1–Q5 with dashboard screenshots and the findings
+> recorded in `docs/STATUS.md` (Marts).
+
+---
+
+## 8. Extensions
+
+The project brief asks for two extensions, with a third for a bonus. We chose scheduling, continuous
+integration and a NoSQL store (D16). This section also covers the monitoring and idempotency proof that the
+scheduled runs rely on.
+
+### 8.1 Scheduled runs (GitHub Actions)
+
+`.github/workflows/daily.yml` runs the pipeline every Monday at 04:17 UTC, and on demand from the Actions
+tab (with an optional full run). The plan said daily; we changed it to weekly because the sources update
+monthly at most, so daily runs would only repeat "nothing new". The setup is the same, and the schedule can
+be switched off from the Actions tab without changing any code.
+
+The workflow:
+
+1. checks out the code, installs Python 3.13 and the pinned requirements;
+2. **restores `data/` from the cache of the last successful run** (raw files, manifest, watermarks and the
+   warehouse, about 24 MB), so the run is incremental;
+3. runs `python run_pipeline.py` with `HAPI_APP_IDENTIFIER` and `CONTACT_EMAIL` taken from GitHub
+   repository secrets (masked in the logs; no key is ever in a file);
+4. writes a summary of the run to the job page;
+5. **saves `data/` to the cache only if the run succeeded**, the same rule as the watermark: a failed run is
+   never the starting point of the next one;
+6. uploads the log and the warehouse as a downloadable artifact (kept 14 days).
+
+A `concurrency` group prevents two runs from writing the same warehouse, and a failed run fails the job,
+which makes GitHub notify us by email.
+
+The first run had no cache, so it extracted everything; the second restored the cache and changed nothing:
+
+![First scheduled run on GitHub Actions: full extraction](images/ci-run-1-first.png)
+
+![Second run: WFP and RTP unchanged, no fact row written](images/ci-run-2-rerun.png)
+
+In the second run the load wrote `+0 ~0`: no new and no changed fact rows. Its numbers are identical to the
+incremental run on a laptop three days earlier (`20261126T102959Z`), which shows the pipeline behaves the
+same on a fresh machine.
+
+### 8.2 Run log and monitoring
+
+Every run writes one row to `run_log` (start, end, status, rows extracted, loaded and quarantined, error)
+and one row per stage to `run_stage` (status, times, row count, a one-line detail or the error). A run
+interrupted with Ctrl+C is marked `failed` rather than left `running`. Bookkeeping uses short connections
+and can never break the data run: if a log write fails, the pipeline only logs a warning.
+
+Three places read these tables: the dashboard's **Health** tab (last 20 runs, failures in red, quarantined
+rows by source and test), the GitHub job summary shown above (`python -m src.load.run_summary`), and plain
+SQL:
+
+```sql
+SELECT run_id, status, rows_extracted, rows_loaded, rows_quarantined, error FROM run_log ORDER BY run_id DESC;
+```
+
+### 8.3 Idempotency proof
+
+A second run must change nothing. `src/quality/idempotency.py` computes a fingerprint of every warehouse
+table: the row count and the sum of a hash of every whole row. Any inserted, deleted or changed row, even a
+changed timestamp, changes the fingerprint. Only `run_log` and `run_stage` (which grow by design) and the
+"last seen" columns of `quarantine` are left out.
+
+`tests/test_idempotency.py` runs the whole pipeline twice and compares fingerprints, in two cases: full run
+then full run, and full run then incremental run. It does this on a small hand-made project (always, also
+in CI) and on the real raw files (40,618 price facts): **0 differences**. Making the marts pass this test
+required rounding their values to 9 decimals, because floating-point sums changed in the last digits
+between runs.
+
+### 8.4 Continuous integration
+
+> To be written by Karim with `.github/workflows/ci.yml`: pytest on every push and pull request.
+
+### 8.5 NoSQL (bonus)
+
+> To be completed if `feat/nosql` is merged (raw HAPI pages in MongoDB with an aggregation pipeline);
+> otherwise this becomes a "next step" in section 1.
+
+---
+
+## 9. Contributions
+
+> To be written in `docs/report-final` (Reem), from the pull-request history.
+
+---
+
+## 10. Use of AI tools
+
+> To be written in `docs/report-final` (Reem).
