@@ -13,7 +13,9 @@ Tab "Prices and hunger"
   Phases   IPC phases 1-5 per governorate for the same analysis                                      Q4
   Chart 4  national Phase 3+ share per IPC period (projections dashed) above the national basket index  Q5
 Tab "Currency": official vs market exchange rate; the basket in USD at each rate (why D5, data test T9).
-Tab "Health": last runs (run_log) and quarantined rows by test.
+Separate page /engineering ("Data engineering" link in the header), kept apart from the results:
+  Tab "Pipeline": live pipeline monitor with run buttons (dashboard/monitor.py, Reem).
+  Tab "Health": last runs (run_log) and quarantined rows by test.
 
 Callbacks: governorate -> district options; the filters update charts 1-2 and the treemap; the analysis picker
 and governorate update chart 3, the map and the phase bars; clicking a district on the scatter or a governorate
@@ -43,7 +45,7 @@ import plotly.graph_objects as go
 from dash import Input, Output, State, ctx, dash_table, dcc, html
 from plotly.subplots import make_subplots
 
-from dashboard import data
+from dashboard import data, monitor
 
 # ----------------------------------------------------------------------------------------- style
 
@@ -506,13 +508,18 @@ h1 { font-size:22px; margin:0 0 4px 0; } .lead { color:%s; margin:0 0 16px 0; fo
 .picker { display:flex; gap:12px; align-items:center; margin:0 0 8px 8px; font-size:13px; color:%s; }
 .bar { background:#fff; border:1px solid #e7e7e7; border-radius:10px; padding:8px 12px; margin:0 0 16px 0; }
 .note { font-size:12px; color:%s; margin:4px 8px; }
+.top { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
+.nav-link { font-size:13px; color:#2f6fb5; background:#fff; border:1px solid #d7dde5; border-radius:8px;
+            padding:6px 12px; text-decoration:none; white-space:nowrap; margin-top:2px; }
 """ % (FONT, C["text"], C["text2"], C["text2"], C["text2"], C["text2"], C["text2"], C["text2"])
 
 
 def build_layout():
     if not data.available():
-        return html.Div([html.H1("Lebanon food prices and hunger"),
-                         html.P("No warehouse yet: run `python run_pipeline.py` first.", className="lead")],
+        return html.Div([header("Lebanon food prices and hunger", "", engineering=False),
+                         html.P(["No warehouse yet. Start a full run on the ",
+                                 dcc.Link("Pipeline", href=ENGINEERING_PATH),
+                                 " page, or run `python run_pipeline.py --full` in a terminal."], className="lead")],
                         className="page")
     geo = data.areas()
     govs = geo[geo["level"] == "governorate"].sort_values("governorate_name")
@@ -538,8 +545,8 @@ def build_layout():
              f"vs Jan 2019, {month(nat['date'].iloc[-1])}" if len(nat) else ""),
         stat("People in IPC Phase 3+", f"{nat_ipc['phase3plus_share'].iloc[-1]:.0%}" if len(nat_ipc) else "-",
              f"analysis from {nat_ipc['period_start'].iloc[-1]:%b %Y}" if len(nat_ipc) else ""),
-        stat("Last successful run", f"{pd.Timestamp(ok_runs['ended_at'].iloc[0]):%d %b %H:%M}" if len(ok_runs) else "-",
-             f"{len(runs)} runs logged" if len(runs) else "no runs logged"),
+        stat("Data last refreshed", f"{pd.Timestamp(ok_runs['ended_at'].iloc[0]):%d %b %Y}" if len(ok_runs) else "-",
+             "latest successful pipeline run (UTC)" if len(ok_runs) else "no successful run yet"),
     ], className="stats")
 
     filters = html.Div([
@@ -584,7 +591,31 @@ def build_layout():
         card(dcc.Graph(id="price-gap", figure=fig_price_gap(index, official), config={"displaylogo": False})),
     ])
 
-    health_tab = html.Div([
+    return html.Div([
+        header("Lebanon: food prices and hunger since 2019",
+               "How much more does a basic food basket cost in each district, in LBP and USD, and is food "
+               "least affordable where people are most food insecure?", engineering=False),
+        dcc.Tabs([dcc.Tab(label="Prices and hunger", children=prices_tab),
+                  dcc.Tab(label="Currency", children=currency_tab)]),
+    ], className="page")
+
+
+ENGINEERING_PATH = "/engineering"
+
+
+def header(title: str, lead: str, engineering: bool) -> html.Div:
+    """Page title with the link to the other page (results <-> data engineering)."""
+    link = dcc.Link("Dashboard", href="/", className="nav-link") if engineering else \
+        dcc.Link("Pipeline", href=ENGINEERING_PATH, className="nav-link",
+                 title="Pipeline monitor, run log and data quality")
+    return html.Div([html.Div([html.H1(title), html.P(lead, className="lead") if lead else None]), link],
+                    className="top")
+
+
+def health_tab() -> html.Div:
+    """Last runs and quarantined rows (moved here from the results page)."""
+    runs = data.run_log()
+    return html.Div([
         card(html.Div("Last runs", className="picker"), dash_table.DataTable(
             data=[{**r, "started_at": f"{pd.Timestamp(r['started_at']):%Y-%m-%d %H:%M}",
                    "ended_at": "" if pd.isna(r["ended_at"]) else f"{pd.Timestamp(r['ended_at']):%H:%M:%S}"}
@@ -600,21 +631,39 @@ def build_layout():
         card(dcc.Graph(figure=fig_quarantine(data.quarantine_counts()), config={"displaylogo": False})),
     ])
 
+
+
+def build_engineering() -> html.Div:
+    """The /engineering page: how the data gets into the dashboard, kept apart from the results."""
+    health = health_tab() if data.available() else html.P("No warehouse yet: start a full run on the Pipeline tab.",
+                                                           className="lead")
     return html.Div([
-        html.H1("Lebanon: food prices and hunger since 2019"),
-        html.P("How much more does a basic food basket cost in each district, in LBP and USD, and is food "
-               "least affordable where people are most food insecure?", className="lead"),
-        dcc.Tabs([dcc.Tab(label="Prices and hunger", children=prices_tab),
-                  dcc.Tab(label="Currency", children=currency_tab),
-                  dcc.Tab(label="Health", children=health_tab)]),
+        header("Data engineering",
+               "How the data behind the dashboard is extracted, tested and loaded: live runs, run history and "
+               "data quality.", engineering=True),
+        dcc.Tabs([dcc.Tab(label="Pipeline", children=monitor.layout()),
+                  dcc.Tab(label="Health", children=health)]),
     ], className="page")
+
+
+def page_for(pathname: str | None) -> html.Div:
+    """Which page a URL shows: /engineering, anything else the results dashboard."""
+    return build_engineering() if (pathname or "/").rstrip("/") == ENGINEERING_PATH else build_layout()
 
 
 # ----------------------------------------------------------------------------------------- app + callbacks
 
-app = dash.Dash(__name__, title="Lebanon food prices and hunger")
-app.index_string = app.index_string.replace("</head>", f"<style>{CSS}</style></head>")
-app.layout = build_layout                 # a function: data is re-read on every page load
+app = dash.Dash(__name__, title="Lebanon food prices and hunger",
+                suppress_callback_exceptions=True)   # each page holds only its own components
+app.index_string = app.index_string.replace("</head>", f"<style>{CSS}{monitor.CSS}</style></head>")
+app.layout = html.Div([dcc.Location(id="url"), html.Div(id="page")])
+monitor.register(app)
+
+
+@app.callback(Output("page", "children"), Input("url", "pathname"))
+def show_page(pathname):
+    """Rendered on every visit, so data is re-read each time a page is opened."""
+    return page_for(pathname)
 
 
 def _names() -> dict[str, str]:

@@ -101,6 +101,10 @@ def test_callbacks_and_layout(warehouse):
     assert "Rice (Egyptian)" in A.update_treemap("LBP", [2019, 2023]).data[0].labels
     layout = str(A.build_layout())
     assert "Prices and hunger" in layout and "Currency" in layout and "treemap" in layout
+    assert "Health" not in layout and "mon-run" not in layout and "/engineering" in layout   # results only
+    eng = str(A.page_for("/engineering/"))
+    assert "Pipeline" in eng and "Health" in eng and "mon-run" in eng and "Last runs" in eng
+    assert "Prices and hunger" in str(A.show_page("/")) and "Data last refreshed" in str(A.page_for(None))
 
 
 def test_price_gap_converts_at_both_rates():
@@ -125,3 +129,5 @@ def test_click_sets_and_clears_the_governorate():
 def test_layout_without_a_warehouse(tmp_path, monkeypatch):
     monkeypatch.setattr(data, "WAREHOUSE", tmp_path / "missing.duckdb")
     assert "run_pipeline.py" in str(A.build_layout())
+    eng = str(A.build_engineering())
+    assert "mon-run" in eng and "No warehouse yet" in eng                  # a first run can start from here
