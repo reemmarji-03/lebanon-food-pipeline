@@ -205,4 +205,18 @@ is enough: the sources update monthly at most. To stop the schedule, use **Disab
 - GitHub runs schedules only from `main`, may start them a few minutes late, and turns them off after 60 days
   without activity in the repository.
 
+### MongoDB (bonus, optional)
+
+Not needed for the pipeline or the dashboard. With a MongoDB server running (MongoDB Community Server, or
+`docker run -d -p 27017:27017 --name mongo mongo:7`):
+
+```bash
+python -m src.nosql.mongo_ipc        # loads the raw HAPI pages, prints the Phase 3+ share per analysis
+```
+
+It stores every raw HAPI page from `data/raw/manifest.csv` in `lebanon_food.hapi_ipc_pages` (re-running replaces
+the pages, never duplicates them), runs one aggregation pipeline, and compares the answer with the warehouse
+(`mart_ipc_share`). The URI comes from `MONGO_URI` in `.env` (default `mongodb://localhost:27017`); without a
+server it says so and exits. Its tests use `mongomock`, so `pytest` never needs a server.
+
 
