@@ -304,8 +304,39 @@ between runs.
 
 ### 8.5 NoSQL (bonus)
 
-> To be completed if `feat/nosql` is merged (raw HAPI pages in MongoDB with an aggregation pipeline);
-> otherwise this becomes a "next step" in section 1.
+The HAPI IPC source is semi-structured: each API page is a JSON document holding a list of records whose fields
+change with the level of the area (national rows have no district, merged areas share a placeholder code).
+`src/nosql/mongo_ipc.py` stores these raw pages in MongoDB and answers one question with an aggregation
+pipeline, independently of the warehouse.
+
+**Storage.** Every HAPI page listed in the raw manifest becomes one document of the collection
+`hapi_ipc_pages`, exactly as the API returned it (`{"data": [...]}`), with a `_meta` block copied from the
+manifest (file, page, URL with the key removed, retrieval time, record count, SHA-256). The document `_id` is
+the raw file path, and pages are written with upserts (`ReplaceOne(..., upsert=True)`), so loading the same
+files twice replaces each page with itself: the second load reports 0 inserted, 2 replaced, still 2 pages.
+Pages from every pull are kept, as in the raw layer.
+
+**Question.** *What share of Lebanon's analysed population is in IPC Phase 3+ (crisis or worse) in each
+analysis?* The pipeline (`NATIONAL_PHASE3_PIPELINE`):
+
+1. `$unwind` the records of each page and `$match` the national ones (`admin_level` 0);
+2. `$sort` newest pull first and `$group` by the record's key with `$first`: one version of each record, the
+   latest. Pulls overlap because the HAPI watermark re-reads the latest analysis every run (D15), so without
+   this step a revised analysis would be counted twice;
+3. `$group` by analysis (period start and type): the population in phases 3, 4 and 5 summed with `$cond`, the
+   population analysed taken from the `all` row;
+4. `$project` the share (`$divide`) and `$sort` by period.
+
+This is the same definition as BR5, computed from the raw documents instead of the fact table, so the result
+doubles as a check of the whole SQL path. On the Nov 22 raw pages (2 pages, 1,721 records) it returns 13
+analyses, from 37.0 % in Phase 3+ (Sep-Dec 2022) to 20.9 % (Sep 2026-Feb 2027, current) and 23.9 % projected
+for Mar-Jul 2027, and **all 13 shares are identical to `mart_ipc_share`** (largest difference 5e-10, from the
+mart's rounding to 9 decimals).
+
+MongoDB is deliberately not a stage of `run_pipeline.py`: the pipeline must run by following the README
+without a database server. The command is `python -m src.nosql.mongo_ipc` (URI from `MONGO_URI` in `.env`).
+The 5 unit tests use `mongomock`, an in-memory imitation of MongoDB that runs the same aggregation pipeline,
+so they need no server and also run in CI.
 
 ---
 

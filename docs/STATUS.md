@@ -3,7 +3,7 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Nov 30, 2026 by Reem · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Dec 3, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
 
 ## Milestones
 
@@ -44,6 +44,7 @@ then tells the other person it is their turn.
 | Scheduled run (`.github/workflows/daily.yml`): weekly cron, Mondays 04:17 UTC + manual run with optional `--full`, `data/` kept in the Actions cache (saved only after success), log and warehouse as artifact, job summary from `run_log` / `run_stage` (`src/load/run_summary.py`); 5 unit tests | Reem | `ci/daily` |
 | README completed (dashboard screenshot, headline, architecture diagram, fresh-clone steps with HAPI key generation, troubleshooting), `docs/architecture.png` (+ editable `.svg`), `docs/report.md` with sections 2, 3, 4, 8 and placeholders for the rest, screenshots in `docs/images/` | Reem | `docs/readme-report-a` |
 | Pipeline monitor: separate **Data engineering** page `/engineering` with tabs Pipeline (`dashboard/monitor.py`) and Health (moved from the results page): live stage flow, log tail, run buttons, watermarks / raw files / next schedule, run history; live status file `logs/run_status.json` (`RunTracker`); lock wait `load.open_db` used by pipeline, dashboard and run summary; `tests/conftest.py` keeps tests out of `logs/`; 21 tests | Reem | `feat/pipeline-monitor` |
+| MongoDB bonus (`src/nosql/mongo_ipc.py`): raw HAPI pages as documents in `hapi_ipc_pages` (upsert by file path), aggregation pipeline for the national Phase 3+ share per analysis, cross-check with `mart_ipc_share` (13 of 13 identical); report 8.5, README section; 5 tests on `mongomock` | Karim | `feat/nosql` |
 
 ## Ready next (dependencies already met)
 
@@ -56,7 +57,21 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
    Also section 8.4 (CI) together with `ci.yml`.
 3. `fix/readme` (Karim): follow the README on a fresh clone and fix whatever breaks (plan, section 10).
 4. `docs/report-final` (Reem, after report-b): sections 1, 9, 10, remove the placeholders, `docs/report.pdf`.
-5. `src/nosql/mongo_ipc.py` (Reem, bonus: drop first if short of time): MongoDB bonus (store the raw HAPI pages, aggregation pipeline).
+
+## MongoDB bonus (Dec 3, `src/nosql/mongo_ipc.py`)
+
+- `python -m src.nosql.mongo_ipc` (needs a MongoDB server; `MONGO_URI` in `.env`, default `mongodb://localhost:27017`).
+  Not a pipeline stage on purpose: the pipeline and the README must work without a database server.
+- **Store:** one document per raw HAPI page from the manifest (all pulls), body as received + `_meta` from the
+  manifest; `_id` = raw file path, `ReplaceOne(upsert=True)`: second load = 0 inserted, 2 replaced.
+- **Answer:** `NATIONAL_PHASE3_PIPELINE` = `$unwind` -> national `$match` -> `$sort` newest pull + `$group`/`$first`
+  per record key (latest version wins; pulls overlap because of the HAPI watermark) -> `$group` per analysis with
+  `$cond` sums -> `$project` share. Same definition as BR5, from the raw documents.
+- **Result (Nov 22 raw pages):** 13 analyses, 37.0 % (Sep 2022) to 20.9 % (Sep 2026) and 23.9 % projected; all 13
+  equal to `mart_ipc_share` (max difference 5e-10 = the marts' 9-decimal rounding).
+- Tests: `tests/test_mongo_ipc.py` (5) on `mongomock` (pinned in `requirements.txt`), skipped if it is not
+  installed. **Not yet run against a real MongoDB server** (none can be installed in the assistant's sandbox):
+  run it once locally and put the output in the report (8.5) or the slides.
 
 ## Pipeline monitor (Nov 30, `dashboard/monitor.py`)
 
