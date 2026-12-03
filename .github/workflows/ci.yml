@@ -1,0 +1,100 @@
+# Continuous integration (extension 2): on every push and pull request, the unit tests on the oldest and newest
+# Python the README supports, and a small end-to-end run of the real pipeline command.
+#
+# - No secrets and no network to the data sources: the end-to-end job writes a small hand-made raw data set
+#   (scripts/ci_fixture_data.py) and runs `python run_pipeline.py --skip-extract` on it, twice, then checks that
+#   the second run changed nothing and that the dashboard builds on the warehouse. The extractors themselves are
+#   covered by unit tests with fake HTTP sessions; the real extraction runs in the scheduled workflow (daily.yml).
+# - The MongoDB bonus is tested with mongomock (in requirements.txt), so no database server is needed here.
+# - A new push to the same branch cancels the run still going for the previous push.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    name: Unit tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run pytest
+        run: python -m pytest -q --junitxml=pytest-report.xml
+
+      - name: Keep the test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-report-py${{ matrix.python }}
+          path: pytest-report.xml
+          retention-days: 14
+
+  end-to-end:
+    name: End-to-end run (small data set)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Write a small raw data set (no network, no keys)
+        run: python scripts/ci_fixture_data.py
+
+      - name: First run (full)
+        run: python run_pipeline.py --full --skip-extract
+
+      - name: Second run must change nothing
+        run: |
+          python -m src.quality.idempotency > before.txt
+          python run_pipeline.py --skip-extract
+          python -m src.quality.idempotency > after.txt
+          cat after.txt
+          diff before.txt after.txt && echo "second run changed nothing"
+
+      - name: Numbers come out as designed (basket index, quarantine, facts)
+        run: python scripts/ci_fixture_data.py --check
+
+      - name: Dashboard builds on the new warehouse
+        run: python scripts/ci_dashboard_check.py
+
+      - name: Job summary
+        if: always()
+        run: python -m src.load.run_summary >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the logs if something failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs
+          path: logs/
+          retention-days: 14

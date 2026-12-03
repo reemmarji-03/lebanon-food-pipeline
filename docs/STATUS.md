@@ -3,7 +3,7 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Dec 3, 2026 by Karim · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Dec 3, 2026 by Karim (CI) · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
 
 ## Milestones
 
@@ -44,19 +44,35 @@ then tells the other person it is their turn.
 | Scheduled run (`.github/workflows/daily.yml`): weekly cron, Mondays 04:17 UTC + manual run with optional `--full`, `data/` kept in the Actions cache (saved only after success), log and warehouse as artifact, job summary from `run_log` / `run_stage` (`src/load/run_summary.py`); 5 unit tests | Reem | `ci/daily` |
 | README completed (dashboard screenshot, headline, architecture diagram, fresh-clone steps with HAPI key generation, troubleshooting), `docs/architecture.png` (+ editable `.svg`), `docs/report.md` with sections 2, 3, 4, 8 and placeholders for the rest, screenshots in `docs/images/` | Reem | `docs/readme-report-a` |
 | Pipeline monitor: separate **Data engineering** page `/engineering` with tabs Pipeline (`dashboard/monitor.py`) and Health (moved from the results page): live stage flow, log tail, run buttons, watermarks / raw files / next schedule, run history; live status file `logs/run_status.json` (`RunTracker`); lock wait `load.open_db` used by pipeline, dashboard and run summary; `tests/conftest.py` keeps tests out of `logs/`; 21 tests | Reem | `feat/pipeline-monitor` |
-| MongoDB bonus (`src/nosql/mongo_ipc.py`): raw HAPI pages as documents in `hapi_ipc_pages` (upsert by file path), aggregation pipeline for the national Phase 3+ share per analysis, cross-check with `mart_ipc_share` (13 of 13 identical); report 8.5, README section; 5 tests on `mongomock` | Karim | `feat/nosql` |
+| MongoDB bonus (`src/nosql/mongo_ipc.py`): raw HAPI pages as documents in `hapi_ipc_pages` (upsert by file path), aggregation pipeline for the national Phase 3+ share per analysis, cross-check with `mart_ipc_share` (13 of 13 identical); report 8.5, README section; 5 tests on `mongomock` | Karim | `feat/nosql`, PR #25 |
+| CI (`.github/workflows/ci.yml`): pytest on Python 3.11 and 3.13 + end-to-end job (`scripts/ci_fixture_data.py` hand-made raw data, `run_pipeline.py --full --skip-extract` twice with fingerprints compared, `--check` of the designed numbers, `scripts/ci_dashboard_check.py`); new `--skip-extract` option; report 8.4, README section; 2 tests | Karim | `ci/tests` |
 
 ## Ready next (dependencies already met)
 
 Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 
-1. `.github/workflows/ci.yml` (Karim, next): run `pytest` on every push and pull request. The real-data idempotency
-   test skips without `data/raw`; everything else (incl. the dashboard tests) runs on fixtures.
-2. `docs/report-b` (Karim, next): `docs/schema.png` and sections 5, 6, 7 of `docs/report.md` (replace the
+1. `docs/report-b` (Karim, next): `docs/schema.png` and sections 5, 6, 7 of `docs/report.md` (replace the
    placeholder quotes; screenshots go in `docs/images/`, a full-page dashboard capture is already there).
-   Also section 8.4 (CI) together with `ci.yml`.
-3. `fix/readme` (Karim): follow the README on a fresh clone and fix whatever breaks (plan, section 10).
-4. `docs/report-final` (Reem, after report-b): sections 1, 9, 10, remove the placeholders, `docs/report.pdf`.
+2. `fix/readme` (Karim): follow the README on a fresh clone and fix whatever breaks (plan, section 10).
+3. `docs/report-final` (Reem, after report-b): sections 1, 9, 10, remove the placeholders, `docs/report.pdf`.
+
+## CI (Dec 3, `.github/workflows/ci.yml`)
+
+- Two jobs on every push and pull request, no secrets, no network to the sources: **unit-tests** (Python 3.11 and
+  3.13, 173 tests pass, 1 skipped = the real-data idempotency test) and **end-to-end** (hand-made raw data ->
+  `run_pipeline.py --full --skip-extract` -> second run, fingerprints must match -> `ci_fixture_data.py --check`
+  -> `ci_dashboard_check.py` -> run summary on the job page).
+- **New option `--skip-extract`** in `run_pipeline.py`: no download, the extract stage is recorded with 0 rows and
+  the run uses the raw files on disk; fails clearly if there is no manifest. Passed to `run_stages` positionally
+  (the monitor test stubs `run_stages` with `lambda *a`; a keyword broke it, which the simulated CI caught).
+- `scripts/ci_fixture_data.py` has its own small data set (old basket Jan 2019, both baskets Oct 2022, new basket
+  Nov 2022, 2 districts), separate from the idempotency test's `write_project`, so the chain-linked index is
+  exercised end to end; `--check` asserts index 100/200/300 (LBP), quarantine T3 1 + T15 7, facts 54 + 14.
+  It refuses to write when `data/raw/manifest.csv` exists. Simulated locally on fresh Python 3.11 and 3.13
+  installs from `requirements.txt` before pushing; the first real run is on GitHub after the push.
+- **Daily vs weekly (open, Reem's call):** the brief's scheduling extension says the pipeline runs "every day";
+  `daily.yml` runs weekly. Changing the cron to `17 4 * * *` would match the wording, and daily runs also keep
+  the 7-day Actions cache from expiring.
 
 ## MongoDB bonus (Dec 3, `src/nosql/mongo_ipc.py`)
 

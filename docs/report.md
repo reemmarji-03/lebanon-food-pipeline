@@ -300,7 +300,34 @@ between runs.
 
 ### 8.4 Continuous integration
 
-> To be written by Karim with `.github/workflows/ci.yml`: pytest on every push and pull request.
+`.github/workflows/ci.yml` runs on every push and every pull request. It needs no secrets and never calls the
+data sources, so it also works on pull requests and cannot fail because a source is down. Two jobs run in
+parallel:
+
+1. **Unit tests** on Python 3.11 and 3.13, the oldest and newest versions the README supports
+   (`python -m pytest`: 173 tests pass and one is skipped because it needs the real raw files). The test report is kept as
+   an artifact.
+2. **End-to-end run** of the real pipeline command on a small hand-made data set:
+   - `scripts/ci_fixture_data.py` writes 5 raw files (88 records) shaped exactly like the extractors' output:
+     WFP prices for Beirut and Akkar with the old basket in Jan 2019, both baskets at the Oct 2022 link and the
+     new basket in Nov 2022, RTP rates, both World Bank indicators and one IPC analysis. One WFP row and one IPC
+     area are wrong on purpose, so the data tests must quarantine them;
+   - `python run_pipeline.py --full --skip-extract` runs every stage except the download (`--skip-extract`, added
+     for CI and offline demos, records the extract stage with 0 rows);
+   - a second run must leave every table's fingerprint unchanged (section 8.3);
+   - `ci_fixture_data.py --check` compares the warehouse with the numbers the data was designed to give: an LBP
+     basket index of 100, 200 at the link and 300 a month later (chain-linked) in both districts, 1 WFP row
+     quarantined by T3 and 7 IPC rows by T15, 54 price facts and 14 IPC facts;
+   - `scripts/ci_dashboard_check.py` builds both dashboard pages and calls every callback on that warehouse.
+
+The run summary (`src.load.run_summary`) is written to the job page, and the logs are kept if a step fails.
+A new push cancels the run still going for the previous push on the same branch.
+
+Running these exact steps on fresh Python 3.11 and 3.13 installs before the first push caught a real problem:
+when the `--skip-extract` option was added, one monitor test replaced `run_stages` with a stub that took
+positional arguments only, and the new keyword argument made it fail. It was fixed before reaching `main`.
+The extractors' network code is not exercised in CI; it is covered by unit tests with fake HTTP sessions, and the
+real extraction runs in the scheduled workflow (8.1).
 
 ### 8.5 NoSQL (bonus)
 

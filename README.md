@@ -168,7 +168,11 @@ file and nothing is overwritten.
 
 Use `--full` for the first run on a new machine, after deleting or losing files in `data/raw/`, when a
 source may have changed without HDX updating its date, or to rebuild everything from scratch before a
-demo. Deleting raw files alone does not trigger a new download, because the skip decision reads the state
+demo.
+
+`--skip-extract` downloads nothing and runs the other stages on the raw files already in `data/raw/` (useful
+offline, when a source is down, or to rebuild the warehouse after changing a rule). The extract stage is still
+recorded, with 0 rows. CI uses it on a small hand-made data set. Deleting raw files alone does not trigger a new download, because the skip decision reads the state
 files, not `data/raw/`.
 
 Every run logs to the console and to `logs/pipeline_<UTC time>.log`, and records itself in the warehouse:
@@ -204,6 +208,23 @@ is enough: the sources update monthly at most. To stop the schedule, use **Disab
   `CONTACT_EMAIL`. They are masked in the logs.
 - GitHub runs schedules only from `main`, may start them a few minutes late, and turns them off after 60 days
   without activity in the repository.
+
+### Continuous integration (GitHub Actions)
+
+`.github/workflows/ci.yml` runs on every push and pull request, with no secrets and no network to the sources:
+
+- **Unit tests** (`python -m pytest`) on Python 3.11 and 3.13, the oldest and newest supported versions.
+- **End-to-end run** on a small hand-made raw data set (`python scripts/ci_fixture_data.py`): the real command
+  `python run_pipeline.py --full --skip-extract`, then a second run that must leave every table unchanged, then
+  `python scripts/ci_fixture_data.py --check` (basket index, quarantine and fact counts as designed) and
+  `python scripts/ci_dashboard_check.py` (both dashboard pages and every callback on the new warehouse).
+
+Results show as a check on each commit and pull request (Actions tab for details, with a run summary). To run the
+same end-to-end job locally, use a **fresh clone** (the data script refuses to touch an existing `data/raw/`):
+
+```bash
+python scripts/ci_fixture_data.py && python run_pipeline.py --full --skip-extract && python scripts/ci_fixture_data.py --check
+```
 
 ### MongoDB (bonus, optional)
 

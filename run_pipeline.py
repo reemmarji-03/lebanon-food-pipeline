@@ -3,6 +3,7 @@
 Usage:
     python run_pipeline.py            incremental run (watermarks + overlap windows)
     python run_pipeline.py --full     full extraction of every source
+    python run_pipeline.py --skip-extract   no download: rerun the other stages on the raw files on disk
 
 Stages, in order; the run stops at the first one that fails and exits with status 1:
     1 extract    src/extract/*: every source runs even if an earlier one failed (raw files already saved
@@ -160,22 +161,33 @@ class StageFailed(RuntimeError):
     """A stage finished but its result means the run must stop (failed extract, failed stop test)."""
 
 
-def run_stages(tracker: RunTracker, run_id: str, full: bool, totals: dict[str, int]) -> None:
+def run_stages(tracker: RunTracker, run_id: str, full: bool, totals: dict[str, int],
+               skip_extract: bool = False) -> None:
     """Run stages 1-6 in order, each recorded in run_stage. Raises at the first stage that fails.
 
     Fills `totals` with the run_log counts as they become known (rows_extracted, rows_loaded,
     rows_quarantined), so a failed run still records what it got through.
+    skip_extract: stage 1 downloads nothing and the run uses the raw files already listed in the manifest
+    (offline demos, the CI end-to-end run). The extract stage is still recorded, with 0 rows.
     """
 
     with tracker.stage("extract") as st:
-        results = run_extract(full=full)
-        log.info("\n%s", summarise(results))
-        totals["rows_extracted"] = st.rows = sum(r["records"] for r in results.values())
-        st.detail = ", ".join(f"{s} {r['records'] if r['status'] == 'ok' else 'failed'}" for s, r in results.items())
-        failed = [s for s, r in results.items() if r["status"] == "failed"]
-        if failed:
-            raise StageFailed(f"extract failed for {', '.join(failed)}: "
-                              + "; ".join(results[s]["error"] for s in failed))
+        if skip_extract:
+            totals["rows_extracted"] = st.rows = 0
+            st.detail = "skipped (--skip-extract): using the raw files already on disk"
+            log.info("extract skipped: using the raw files listed in %s", common.MANIFEST.name)
+            if not common.MANIFEST.exists():
+                raise StageFailed("--skip-extract but there is no raw data yet: run without it first")
+        else:
+            results = run_extract(full=full)
+            log.info("\n%s", summarise(results))
+            totals["rows_extracted"] = st.rows = sum(r["records"] for r in results.values())
+            st.detail = ", ".join(f"{s} {r['records'] if r['status'] == 'ok' else 'failed'}"
+                                  for s, r in results.items())
+            failed = [s for s, r in results.items() if r["status"] == "failed"]
+            if failed:
+                raise StageFailed(f"extract failed for {', '.join(failed)}: "
+                                  + "; ".join(results[s]["error"] for s in failed))
 
     with tracker.stage("staging") as st:
         counts = run_transform(full=full)
@@ -226,17 +238,20 @@ def run_stages(tracker: RunTracker, run_id: str, full: bool, totals: dict[str, i
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Lebanese food price pipeline")
     parser.add_argument("--full", action="store_true", help="full extraction instead of incremental")
+    parser.add_argument("--skip-extract", action="store_true",
+                        help="download nothing; run the other stages on the raw files already on disk")
     args = parser.parse_args(argv)
     log_path = setup_logging()
     run_id = log_path.stem.removeprefix("pipeline_")     # same id as the log file, run_log and run_stage
     shown = log_path.relative_to(common.ROOT) if log_path.is_relative_to(common.ROOT) else log_path
-    log.info("pipeline start (full=%s), log file %s", args.full, shown)
+    log.info("pipeline start (full=%s%s), log file %s", args.full,
+             ", skip-extract" if args.skip_extract else "", shown)
 
     tracker = RunTracker(run_id, args.full, log_file=str(log_path))
     tracker.start()
     totals: dict[str, int] = {}
     try:
-        run_stages(tracker, run_id, args.full, totals)
+        run_stages(tracker, run_id, args.full, totals, args.skip_extract)
     except (StageFailed, load.FactCheckFailed) as exc:
         log.error("run failed: %s", exc)
         tracker.finish("failed", **totals, error=error_text(exc))

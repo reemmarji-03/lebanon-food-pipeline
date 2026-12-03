@@ -200,3 +200,21 @@ def test_broken_row_accounting_fails_the_run(fakes, logs, monkeypatch):
                                                                    "accounting": accounting})
     assert run_pipeline.main([]) == 1
     assert "row accounting" in run_log_rows()[0][0][5]
+
+
+def test_skip_extract_downloads_nothing_and_runs_the_other_stages(fakes, logs, monkeypatch, tmp_path):
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text("source,url,retrieved_at_utc,records,bytes,sha256,file\n", encoding="utf-8")
+    monkeypatch.setattr(common, "MANIFEST", manifest)
+    assert run_pipeline.main(["--full", "--skip-extract"]) == 0
+    assert not [c for c in fakes["calls"] if c[0] != "watermark"]       # no extractor was called
+    run, stages = run_log_rows()
+    assert run[0][0] == "success" and run[0][2] == 0                     # 0 rows extracted
+    assert stages == {s: "success" for s in ["extract", "staging", "tests", "load", "mart", "watermark"]}
+
+
+def test_skip_extract_without_raw_data_fails_clearly(fakes, logs, monkeypatch, tmp_path):
+    monkeypatch.setattr(common, "MANIFEST", tmp_path / "missing.csv")
+    assert run_pipeline.main(["--skip-extract"]) == 1
+    run, stages = run_log_rows()
+    assert "no raw data yet" in run[0][5] and stages == {"extract": "failed"}
