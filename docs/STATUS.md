@@ -3,7 +3,12 @@
 We work one at a time. Whoever finishes a session updates this file in the same pull request,
 then tells the other person it is their turn.
 
-**Last updated:** Dec 3, 2026 by Karim (CI) · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+**Last updated:** Dec 7, 2026 by Reem (wrap-up) · **Target:** feature complete Dec 1, submission Dec 8, 9:00 AM
+
+**State: complete.** All repository work is done. The report and the slides are written outside this repository
+(decided Dec 7 by Reem and Karim), so `docs/report.md` was removed and there will be no `docs/report.pdf` or
+`docs/slides.pdf` (change to the plan, sections 10 and 12). The only possible follow-up is optional dashboard UI
+changes by Karim.
 
 ## Milestones
 
@@ -11,7 +16,7 @@ then tells the other person it is their turn.
 | --- | --- | --- |
 | 1. Every source lands in `data/raw/` from one command | Sun Nov 22 | Done: `python run_pipeline.py` runs all four extractors and logs to `logs/` |
 | 2. Full run loads the warehouse; a second run changes nothing | Fri Nov 27 | Done Nov 27: full run loads facts and marts; a second run changes nothing (idempotency test, real data) |
-| 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Not started |
+| 3. Feature complete, report and slides done, `v1.0` tagged | Tue Dec 1 | Done Dec 7: feature complete; report and slides are made outside the repository; `v1.0` tag still to be created on `main` |
 
 ## Done
 
@@ -45,16 +50,15 @@ then tells the other person it is their turn.
 | README completed (dashboard screenshot, headline, architecture diagram, fresh-clone steps with HAPI key generation, troubleshooting), `docs/architecture.png` (+ editable `.svg`), `docs/report.md` with sections 2, 3, 4, 8 and placeholders for the rest, screenshots in `docs/images/` | Reem | `docs/readme-report-a` |
 | Pipeline monitor: separate **Data engineering** page `/engineering` with tabs Pipeline (`dashboard/monitor.py`) and Health (moved from the results page): live stage flow, log tail, run buttons, watermarks / raw files / next schedule, run history; live status file `logs/run_status.json` (`RunTracker`); lock wait `load.open_db` used by pipeline, dashboard and run summary; `tests/conftest.py` keeps tests out of `logs/`; 21 tests | Reem | `feat/pipeline-monitor` |
 | MongoDB bonus (`src/nosql/mongo_ipc.py`): raw HAPI pages as documents in `hapi_ipc_pages` (upsert by file path), aggregation pipeline for the national Phase 3+ share per analysis, cross-check with `mart_ipc_share` (13 of 13 identical); report 8.5, README section; 5 tests on `mongomock` | Karim | `feat/nosql`, PR #25 |
-| CI (`.github/workflows/ci.yml`): pytest on Python 3.11 and 3.13 + end-to-end job (`scripts/ci_fixture_data.py` hand-made raw data, `run_pipeline.py --full --skip-extract` twice with fingerprints compared, `--check` of the designed numbers, `scripts/ci_dashboard_check.py`); new `--skip-extract` option; report 8.4, README section; 2 tests | Karim | `ci/tests` |
+| CI (`.github/workflows/ci.yml`): pytest on Python 3.11 and 3.13 + end-to-end job (`scripts/ci_fixture_data.py` hand-made raw data, `run_pipeline.py --full --skip-extract` twice with fingerprints compared, `--check` of the designed numbers, `scripts/ci_dashboard_check.py`); new `--skip-extract` option; report 8.4, README section; 2 tests | Karim | `ci/tests`, PR #26 |
+| Wrap-up: report and slides moved outside the repository, `docs/report.md` removed, README links updated, project marked complete | Reem | `docs/wrap-up` |
 
-## Ready next (dependencies already met)
+## Ready next
 
-Pick from the top. Full dependency table: `docs/plan.md`, section 12.
+Nothing required: the project is complete.
 
-1. `docs/report-b` (Karim, next): `docs/schema.png` and sections 5, 6, 7 of `docs/report.md` (replace the
-   placeholder quotes; screenshots go in `docs/images/`, a full-page dashboard capture is already there).
-2. `fix/readme` (Karim): follow the README on a fresh clone and fix whatever breaks (plan, section 10).
-3. `docs/report-final` (Reem, after report-b): sections 1, 9, 10, remove the placeholders, `docs/report.pdf`.
+- Optional (Karim, only if he decides to): dashboard UI changes in `dashboard/`. Use a `feat/dashboard-...` branch,
+  keep `pytest` and CI green, and add a line to "Done" here.
 
 ## CI (Dec 3, `.github/workflows/ci.yml`)
 
@@ -87,7 +91,7 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
   equal to `mart_ipc_share` (max difference 5e-10 = the marts' 9-decimal rounding).
 - Tests: `tests/test_mongo_ipc.py` (5) on `mongomock` (pinned in `requirements.txt`), skipped if it is not
   installed. **Not yet run against a real MongoDB server** (none can be installed in the assistant's sandbox):
-  run it once locally and put the output in the report (8.5) or the slides.
+  run it once locally and put the output in the report or the slides (both made outside the repository).
 
 ## Pipeline monitor (Nov 30, `dashboard/monitor.py`)
 
@@ -123,24 +127,20 @@ Pick from the top. Full dependency table: `docs/plan.md`, section 12.
 - `tests/conftest.py` (new, autouse) points `common.LOGS` at a temporary folder for every test: before it, the
   tracker tests wrote `run_status.json` into the real `logs/`.
 
-## Report and README (Nov 30, `docs/report.md`, `README.md`)
+## Report and README (Nov 30, updated Dec 7)
 
-- **The report is Markdown, `docs/report.md`**, one file with sections 1-10 (author per section in its table), so
-  the commit history shows who wrote what; `docs/report.pdf` is generated from it in `docs/report-final`.
-  Section titles (decided Nov 30, the plan only numbered them): 1 Question and users, 2 Data sources,
-  3 Architecture, 4 Extraction, 5 Transformation and data quality, 6 Warehouse model, 7 Results, 8 Extensions,
-  9 Contributions, 10 Use of AI tools. Unwritten sections are `>` quotes saying who writes them: replace them.
-- **Images:** `docs/architecture.png` and `docs/schema.png` (names from the plan) in `docs/`; everything else in
+- **Dec 7: the report and the slides are written outside this repository**, so `docs/report.md` (which had
+  sections 2, 3, 4, 8 and placeholders) was removed; its content stays in the git history if needed
+  (`git show d83d0ef:docs/report.md`). The README no longer links to it.
+- **Images:** `docs/architecture.png` in `docs/`; everything else in
   `docs/images/` (`dashboard.png` for the README, `dashboard-full.png` whole page, `ci-run-1-first.png` and
   `ci-run-2-rerun.png` = the two GitHub runs of Nov 30). Reference them relative to the file, e.g.
-  `![...](images/x.png)` from the report and `docs/images/x.png` from the README.
+  `docs/images/x.png` from the README.
 - **Architecture diagram:** `docs/architecture.svg` is the source (plain SVG, editable by hand); the PNG is a
   1.5x render of it (made with headless Chrome). If you change the SVG, re-render the PNG.
-- Numbers used in sections 2-4 and 8 come from the manifest, `run_log` and the two GitHub runs; profiling
-  correction added: the official rate stayed 1,507.5 only until 2022 and reached 89,500 in 2024.
 - README: "Status: scaffolding" note removed; headline numbers from the Marts findings below; fresh-clone steps
   now include generating `HAPI_APP_IDENTIFIER` (`/api/v2/encode_app_identifier?application=&email=`, checked
-  Nov 30) and a troubleshooting table. **Karim: please test it on a fresh clone (`fix/readme`).**
+  Nov 30) and a troubleshooting table.
 
 ## Scheduled run (Nov 30, `.github/workflows/daily.yml`)
 
