@@ -12,7 +12,7 @@ DuckDB, and answers the question in a Dash dashboard. One command runs everythin
 **30 % more** in US dollars at the market rate. Across districts, a steeper rise in food prices was *not*
 clearly linked to a larger share of people in IPC Phase 3+ (correlation 0.07 over 60 district-analyses).
 
-Report: [docs/report.md](docs/report.md) · Plan and decisions: [docs/plan.md](docs/plan.md) ·
+Plan and decisions: [docs/plan.md](docs/plan.md) ·
 Techniques explained: [docs/concepts.md](docs/concepts.md) · Profiling: [docs/profiling/](docs/profiling/)
 
 ## Question
@@ -66,7 +66,7 @@ ELT, run end to end by `python run_pipeline.py` (stops at the first failing stag
 The Dash app reads only the warehouse.
 
 **Extensions:** weekly scheduled runs on GitHub Actions with a run log and job summary, continuous
-integration, and MongoDB for the raw HAPI pages (bonus). Details: [docs/report.md](docs/report.md), section 8.
+integration, and MongoDB for the raw HAPI pages (bonus). Details: [How to run](#how-to-run) below.
 
 ## Repository layout
 
@@ -82,7 +82,7 @@ seeds/                 map_commodity.csv, map_market.csv, map_ipc_area.csv, cris
 dashboard/             app.py (Dash application), data.py (read-only warehouse queries), assets/
 tests/                 pytest unit tests and small fixtures
 scripts/               proof_of_sources.py (proposal), profile_sources.py
-docs/                  report, plan, concepts, STATUS, profiling notes, architecture diagram, images/
+docs/                  plan, concepts, STATUS, profiling notes, architecture diagram, images/
 .github/workflows/     ci.yml, daily.yml
 ```
 
