@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 
 def transform(df: pd.DataFrame) -> pd.DataFrame:
     """Raw RTP rows (all text) -> one rate per month."""
+    raw.require_columns(df.columns, ["DATES", "mkt_name", "exchange_rate_unofficial"], "RTP currency")
     df = df.rename(columns={"DATES": "date", "mkt_name": "market",
                             "exchange_rate_unofficial": "fx_rate"})[["date", "market", "fx_rate"]].copy()
     df["month"] = pd.to_datetime(df["date"], errors="coerce").dt.to_period("M")

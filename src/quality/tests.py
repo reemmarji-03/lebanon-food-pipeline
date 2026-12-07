@@ -109,6 +109,8 @@ def t4_price_band(wfp: pd.DataFrame, eligible: pd.Series) -> tuple[pd.Series, pd
     reason = ("price " + p.round(2).astype(str) + " LBP per " + wfp["std_unit"].astype(str) + " is "
               + ratio.round(3).astype(str) + "x the median for " + wfp["commodity_key"].astype(str)
               + " in " + wfp["date_key"].astype(str) + f" (allowed {low}x to {high}x)")
+    not_positive = "price " + p.round(2).astype(str) + " LBP per " + wfp["std_unit"].astype(str) + " is not positive"
+    reason = reason.where(~(p <= 0).fillna(False), not_positive)
     return mask, reason
 
 
@@ -270,6 +272,21 @@ def run_all(con, run_id: str, manifest=None, config_path=None) -> dict:
     for r in results:
         (log.error if r.severity == STOP and not r.passed else log.warning if not r.passed else log.info)("%s", r)
     return {"results": results, "stop": stop, "accounting": accounting}
+
+
+def save_results(con, run_id: str, results: list[Result]) -> int:
+    """Keep this run's test results in data_test_result (one row per test and severity). Returns rows."""
+    rows = {}
+    for r in results:                       # T15 appears twice (quarantine half, stop half): one row each
+        key = (r.test_id, r.severity)
+        prev = rows.get(key)
+        rows[key] = r if prev is None else Result(r.test_id, r.severity, r.table, prev.failed + r.failed,
+                                                  "; ".join(x for x in [prev.detail, r.detail] if x))
+    con.executemany("""INSERT OR REPLACE INTO data_test_result
+                       (run_id, test_id, severity, table_name, failed, passed, detail) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    [[run_id, r.test_id, r.severity, r.table, int(r.failed), r.passed, r.detail or None]
+                     for r in rows.values()])
+    return len(rows)
 
 
 # --------------------------------------------------------------------------------------- facts

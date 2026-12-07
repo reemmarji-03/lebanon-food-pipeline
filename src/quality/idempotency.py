@@ -5,6 +5,7 @@ including a changed run_id or loaded_at, changes it. Rows are summed, so row ord
 
 Left out on purpose:
     run_log, run_stage           grow by one row per run (and per stage) by design
+    data_test_result             grows by one row per data test per run by design
     quarantine.run_id,           refreshed when a re-run finds the same problem again: they record the
     quarantine.quarantined_at    last run that saw it (src/quality/quarantine.py), the rows stay the same
 
@@ -18,7 +19,7 @@ from __future__ import annotations
 
 from src.load import load
 
-GROWS_BY_DESIGN = {"run_log", "run_stage"}
+GROWS_BY_DESIGN = {"run_log", "run_stage", "data_test_result"}
 VOLATILE_COLUMNS = {"quarantine": ["run_id", "quarantined_at"]}
 TABLES = [t for t in load.TABLES if t not in GROWS_BY_DESIGN]
 

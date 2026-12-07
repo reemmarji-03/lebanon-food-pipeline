@@ -24,11 +24,14 @@ import requests
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA = ROOT / "data"
+# PIPELINE_DATA_DIR / PIPELINE_LOGS_DIR move the whole data side (raw files, state, warehouse) and the logs to
+# another folder. Unset in normal use. The failure drills (src/quality/drills.py) set them so a drill runs the
+# real pipeline on a sandbox copy and never touches data/ or logs/.
+DATA = Path(os.getenv("PIPELINE_DATA_DIR") or ROOT / "data")
 RAW = DATA / "raw"
 MANIFEST = RAW / "manifest.csv"
 WAREHOUSE = DATA / "warehouse.duckdb"
-LOGS = ROOT / "logs"
+LOGS = Path(os.getenv("PIPELINE_LOGS_DIR") or ROOT / "logs")
 
 load_dotenv(ROOT / ".env")
 

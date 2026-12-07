@@ -16,13 +16,16 @@ Run:  python -m src.extract.worldbank
 
 from __future__ import annotations
 
+import os
+
 import argparse
 import logging
 import time
 
 from src.extract import common
 
-API = "https://api.worldbank.org/v2/country/LBN/indicator"
+# WORLDBANK_API_URL is unset in normal use; the "source down" failure drill points it at a closed port.
+API = os.getenv("WORLDBANK_API_URL") or "https://api.worldbank.org/v2/country/LBN/indicator"
 INDICATORS = {"FP.CPI.TOTL.ZG": "cpi_inflation_pct", "PA.NUS.FCRF": "official_fx_lcu_per_usd"}
 SOURCE = "worldbank"
 PER_PAGE = 50   # small on purpose: about 66 years per indicator means 2 pages, so paging is exercised

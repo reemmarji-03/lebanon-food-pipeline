@@ -15,6 +15,9 @@ Tab "Prices and hunger"
 Tab "Currency": official vs market exchange rate; the basket in USD at each rate (why D5, data test T9).
 Separate page /engineering ("Data engineering" link in the header), kept apart from the results:
   Tab "Pipeline": live pipeline monitor with run buttons (dashboard/monitor.py, Reem).
+  Tab "Alerts & checks": current alerts and every data test of the latest run (dashboard/quality_ui.py).
+  Tab "Failure drills": break the pipeline on purpose in a sandbox and watch the safeguards (dashboard/drills_ui.py).
+  Both pages: an alert bar at the top when something needs attention (red critical, amber warning).
   Tab "Health": last runs (run_log) and quarantined rows by test.
 
 Callbacks: governorate -> district options; the filters update charts 1-2 and the treemap; the analysis picker
@@ -45,7 +48,7 @@ import plotly.graph_objects as go
 from dash import Input, Output, State, ctx, dash_table, dcc, html
 from plotly.subplots import make_subplots
 
-from dashboard import data, monitor
+from dashboard import data, drills_ui, monitor, quality_ui
 
 # ----------------------------------------------------------------------------------------- style
 
@@ -642,22 +645,31 @@ def build_engineering() -> html.Div:
                "How the data behind the dashboard is extracted, tested and loaded: live runs, run history and "
                "data quality.", engineering=True),
         dcc.Tabs([dcc.Tab(label="Pipeline", children=monitor.layout()),
+                  dcc.Tab(label="Alerts & checks", children=html.Div([
+                      html.Div([html.Div(quality_ui.alerts_panel(), className="card"),
+                                html.Div(quality_ui.tests_panel(), className="card")], className="row2 mon-row")])),
+                  dcc.Tab(label="Failure drills", children=drills_ui.layout()),
                   dcc.Tab(label="Health", children=health)]),
     ], className="page")
 
 
 def page_for(pathname: str | None) -> html.Div:
     """Which page a URL shows: /engineering, anything else the results dashboard."""
-    return build_engineering() if (pathname or "/").rstrip("/") == ENGINEERING_PATH else build_layout()
+    if (pathname or "/").rstrip("/") == ENGINEERING_PATH:
+        return html.Div([dcc.Interval(id="alert-tick", interval=quality_ui.ALERT_TICK_MS),
+                         html.Div(quality_ui.alert_bar(engineering=True), id="alert-bar"), build_engineering()])
+    return html.Div([quality_ui.alert_bar(engineering=False), build_layout()])
 
 
 # ----------------------------------------------------------------------------------------- app + callbacks
 
 app = dash.Dash(__name__, title="Lebanon food prices and hunger",
                 suppress_callback_exceptions=True)   # each page holds only its own components
-app.index_string = app.index_string.replace("</head>", f"<style>{CSS}{monitor.CSS}</style></head>")
+app.index_string = app.index_string.replace("</head>", f"<style>{CSS}{monitor.CSS}{quality_ui.CSS}{drills_ui.CSS}</style></head>")
 app.layout = html.Div([dcc.Location(id="url"), html.Div(id="page")])
 monitor.register(app)
+quality_ui.register(app)
+drills_ui.register(app)
 
 
 @app.callback(Output("page", "children"), Input("url", "pathname"))

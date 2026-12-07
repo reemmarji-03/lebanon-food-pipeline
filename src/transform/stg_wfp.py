@@ -37,6 +37,8 @@ from src.transform import raw, rules
 SOURCE, STEM = "wfp", "prices"
 TABLE = "stg_wfp"
 PLACEHOLDERS = ["", "NA", "N/A", "n/a", "null", "NULL", "None", "-", "--"]
+REQUIRED = ["date", "market_id", "commodity", "category", "unit", "priceflag", "pricetype", "currency", "price",
+            "usdprice"]
 RAW_KEY = ["date", "market_id", "commodity_wfp", "unit_raw", "pricetype", "priceflag", "currency"]
 
 log = logging.getLogger(__name__)
@@ -44,6 +46,7 @@ log = logging.getLogger(__name__)
 
 def transform(df: pd.DataFrame, fx: pd.DataFrame, seeds_dir=None, since: pd.Period | None = None) -> pd.DataFrame:
     """Raw WFP rows (all text) + stg_rtp_fx rows -> stg_wfp."""
+    raw.require_columns(df.columns, REQUIRED, "WFP prices")
     # 1. rename
     df = df.rename(columns={"commodity": "commodity_wfp", "category": "category_wfp", "unit": "unit_raw",
                             "price": "price_raw", "usdprice": "usdprice_wfp", "market": "market_wfp",

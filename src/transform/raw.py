@@ -21,6 +21,21 @@ from src.extract import common
 _NAME = re.compile(r"^(?P<stem>.+?)(?:_p(?P<page>\d+))?_(?P<time>\d{6})Z\.[A-Za-z0-9]+$")
 
 
+class SchemaDrift(ValueError):
+    """A raw file no longer has the columns (or fields) staging relies on: the source changed its format.
+    Raised before any transformation, so the run stops at staging with this message instead of a KeyError
+    deep in the code, and nothing reaches the warehouse."""
+
+
+def require_columns(columns, required, what: str) -> None:
+    """Raise SchemaDrift naming the missing columns, if any of `required` is not in `columns`."""
+    have = list(columns)
+    missing = [c for c in required if c not in have]
+    if missing:
+        raise SchemaDrift(f"{what}: the source changed its format, missing column(s) {missing}; "
+                          f"found {have}")
+
+
 def parse_name(file_name: str) -> tuple[str, int]:
     """(stem, page) of a raw file name; files without a page are page 1."""
     m = _NAME.match(Path(file_name).name)

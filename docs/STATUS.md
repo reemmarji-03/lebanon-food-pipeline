@@ -52,6 +52,7 @@ changes by Karim.
 | MongoDB bonus (`src/nosql/mongo_ipc.py`): raw HAPI pages as documents in `hapi_ipc_pages` (upsert by file path), aggregation pipeline for the national Phase 3+ share per analysis, cross-check with `mart_ipc_share` (13 of 13 identical); report 8.5, README section; 5 tests on `mongomock` | Karim | `feat/nosql`, PR #25 |
 | CI (`.github/workflows/ci.yml`): pytest on Python 3.11 and 3.13 + end-to-end job (`scripts/ci_fixture_data.py` hand-made raw data, `run_pipeline.py --full --skip-extract` twice with fingerprints compared, `--check` of the designed numbers, `scripts/ci_dashboard_check.py`); new `--skip-extract` option; report 8.4, README section; 2 tests | Karim | `ci/tests`, PR #26 |
 | Wrap-up: report and slides moved outside the repository, `docs/report.md` removed, README links updated, project marked complete | Reem | `docs/wrap-up` |
+| Alerts and failure drills: `src/quality/alerts.py` (critical/warning/info after every run, `logs/alerts.json`, optional Slack/Discord webhook), `data_test_result` table (every test result of every run), schema-drift check in staging (`raw.SchemaDrift`), `--sources`, `PIPELINE_DATA_DIR` / `PIPELINE_LOGS_DIR`; `src/quality/drills.py` (source down, bad rows, half the data, renamed column, run in a sandbox and verified); dashboard alert bar on both pages and engineering tabs **Alerts & checks** and **Failure drills** (`dashboard/quality_ui.py`, `dashboard/drills_ui.py`); drills in CI; README sections; 27 tests | Karim | `feat/drills-alerts` |
 
 ## Ready next
 
@@ -59,6 +60,18 @@ Nothing required: the project is complete.
 
 - Optional (Karim, only if he decides to): dashboard UI changes in `dashboard/`. Use a `feat/dashboard-...` branch,
   keep `pytest` and CI green, and add a line to "Done" here.
+
+## Alerts and failure drills (Dec 7)
+
+- After every run `alerts.after_run` compares the latest run with the previous run of the same kind (full or
+  incremental: they test different rows) and writes `logs/alerts.json`. Unchanged known issues are info, so a new
+  problem stands out. Webhook failures are logged only; alerting never changes a run's result.
+- Drills run the real `run_pipeline.py` in `data/drills/<drill>/` (gitignored with `data/`): copies of the latest
+  raw batches, two healthy runs, the fault, one more run, then checks (exit code, failed stage, error text,
+  fact fingerprints and watermarks unchanged, quarantine reasons, row accounting, alert level). All four pass on the
+  real data (about 50 s) and on the CI data set (about 40 s).
+- The dashboard starts a drill as a background process (one at a time) and follows `drill.json` and the sandbox's
+  `run_status.json`; the real warehouse is never opened for writing.
 
 ## CI (Dec 3, `.github/workflows/ci.yml`)
 
