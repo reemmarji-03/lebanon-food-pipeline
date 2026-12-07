@@ -6,6 +6,8 @@
 #   the second run changed nothing and that the dashboard builds on the warehouse. The extractors themselves are
 #   covered by unit tests with fake HTTP sessions; the real extraction runs in the scheduled workflow (daily.yml).
 # - The MongoDB bonus is tested with mongomock (in requirements.txt), so no database server is needed here.
+# - The end-to-end job finishes with the four failure drills (src/quality/drills.py): source down, bad rows,
+#   half the data missing, a renamed column. They run in data/drills/ and fail the job if a safeguard does not hold.
 # - A new push to the same branch cancels the run still going for the previous push.
 
 name: CI
@@ -86,6 +88,9 @@ jobs:
 
       - name: Dashboard builds on the new warehouse
         run: python scripts/ci_dashboard_check.py
+
+      - name: Failure drills (break the pipeline on purpose; every safeguard must hold)
+        run: python -m src.quality.drills --all
 
       - name: Job summary
         if: always()

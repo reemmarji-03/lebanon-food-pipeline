@@ -1,4 +1,5 @@
-"""Write a small hand-made raw data set into data/raw/ for the CI end-to-end run.
+"""Write a small hand-made raw data set into data/raw/ for the CI end-to-end run (or into PIPELINE_DATA_DIR/raw:
+the failure drills use it as their base data on a machine with no real raw files).
 
 CI has no API keys and must not depend on the sources being up, so the end-to-end job runs
 `python run_pipeline.py --skip-extract` on these files. They are shaped exactly like the extractors' output
@@ -95,11 +96,14 @@ def main() -> int:
         return 1
 
     def save(source, rel, content, records):
-        path = common.ROOT / rel
+        """rel is relative to the raw folder (data/raw, or a drill's sandbox); the manifest keeps the path from
+        the project root, like common.save_raw."""
+        path = common.RAW / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
         return {"source": source, "url": "fixture://ci", "retrieved_at_utc": "2026-12-01T10:00:00+00:00",
-                "records": records, "bytes": len(content), "sha256": "fixture", "file": rel}
+                "records": records, "bytes": len(content), "sha256": "fixture",
+                "file": path.relative_to(common.ROOT).as_posix()}
 
     rtp = pd.DataFrame({"DATES": [f"{m}-01" for m in RATES], "mkt_name": "Market Average",
                         "exchange_rate_unofficial": [str(v) for v in RATES.values()]})
@@ -110,13 +114,13 @@ def main() -> int:
              dict(code="LBN-XXX-XXX", name="Group 1", start="2022-09-01")]
     hapi = [ipc(ph, pop, frac=pop / 1000, **a) for a in areas for ph, pop in PHASES.items()]
     entries = [
-        save("rtp", "data/raw/rtp/ci/currency_100000Z.csv", rtp.to_csv(index=False), len(rtp)),
-        save("worldbank", "data/raw/worldbank/ci/LBN_FP.CPI.TOTL.ZG_p1_100000Z.json",
+        save("rtp", "rtp/ci/currency_100000Z.csv", rtp.to_csv(index=False), len(rtp)),
+        save("worldbank", "worldbank/ci/LBN_FP.CPI.TOTL.ZG_p1_100000Z.json",
              wb("FP.CPI.TOTL.ZG", {"2019": 3.0, "2022": 171.0, "2023": 221.0}), 3),
-        save("worldbank", "data/raw/worldbank/ci/LBN_PA.NUS.FCRF_p1_100000Z.json",
+        save("worldbank", "worldbank/ci/LBN_PA.NUS.FCRF_p1_100000Z.json",
              wb("PA.NUS.FCRF", {"2019": 1507.5, "2022": 1507.5, "2023": 13900.0}), 3),
-        save("wfp", "data/raw/wfp/ci/prices_100000Z.csv", wfp.to_csv(index=False), len(wfp) - 1),
-        save("hapi_ipc", "data/raw/hapi_ipc/ci/LBN_food_security_p1_100000Z.json", json.dumps({"data": hapi}), len(hapi)),
+        save("wfp", "wfp/ci/prices_100000Z.csv", wfp.to_csv(index=False), len(wfp) - 1),
+        save("hapi_ipc", "hapi_ipc/ci/LBN_food_security_p1_100000Z.json", json.dumps({"data": hapi}), len(hapi)),
     ]
     pd.DataFrame(entries).to_csv(common.MANIFEST, index=False)
     print(f"wrote {len(entries)} raw files ({sum(e['records'] for e in entries)} records) and "

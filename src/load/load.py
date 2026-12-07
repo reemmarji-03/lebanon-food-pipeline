@@ -46,7 +46,7 @@ TABLES = [
     "dim_date", "dim_commodity", "dim_geography", "dim_ipc_analysis", "ind_year",
     "fact_price", "fact_food_insecurity", "mart_basket_index", "mart_ipc_share", "mart_affordability_vs_ipc",
     "quarantine", "run_log",
-    "run_stage",
+    "run_stage", "data_test_result",
 ]
 
 

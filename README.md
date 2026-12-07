@@ -75,11 +75,12 @@ run_pipeline.py        one command: extract, transform, test, load
 config/basket.yml      basket items, thresholds, overlap windows
 src/extract/           common.py, wfp.py, worldbank.py, rtp_fx.py, hapi_ipc.py, watermark.py
 src/transform/         stg_wfp.py, stg_worldbank.py, stg_rtp_fx.py, stg_ipc.py, rules.py, marts.py
-src/quality/           tests.py (data tests T1–T15), quarantine.py, idempotency.py
+src/quality/           tests.py (data tests T1–T15), quarantine.py, idempotency.py, alerts.py, drills.py
 src/load/              schema.sql, load.py, run_log.py, run_summary.py
 src/nosql/             mongo_ipc.py (bonus)
 seeds/                 map_commodity.csv, map_market.csv, map_ipc_area.csv, crisis_events.csv, units.csv
-dashboard/             app.py (Dash application), data.py (read-only warehouse queries), assets/
+dashboard/             app.py (Dash application), data.py (read-only warehouse queries), monitor.py,
+                       quality_ui.py (alerts, data tests), drills_ui.py (failure drills), assets/
 tests/                 pytest unit tests and small fixtures
 scripts/               proof_of_sources.py (proposal), profile_sources.py
 docs/                  plan, concepts, STATUS, profiling notes, architecture diagram, images/
@@ -127,18 +128,25 @@ The run prints each stage and ends with `pipeline done: ...`; its log is in `log
 `python run_pipeline.py` is incremental and fetches only what is new.
 
 The dashboard shows only the results. The pipeline side is on a separate page, **Data engineering**
-(the **Pipeline** button at the top right, or http://127.0.0.1:8050/engineering), with two tabs:
+(the **Pipeline** button at the top right, or http://127.0.0.1:8050/engineering), with four tabs:
 
 - **Pipeline:** a live monitor. The six stages as coloured boxes (green done, amber running, red failed, grey not
   reached) with rows, seconds and the error; the log as it is written; watermarks and raw files; run history; and
   **Run now** / **Full run** buttons that start the pipeline in the background (one run at a time). On a fresh
   clone with no warehouse yet, start the first run here.
+- **Alerts & checks:** the current alerts (see *Alerts* below) and every data test T1–T15 of the latest run: its
+  severity, pass/fail badge, failing rows, detail, and the change since the previous comparable run.
+- **Failure drills:** break the pipeline on purpose and watch it cope (see *Failure drills* below). Each card has a
+  **Run drill** button; the drill's phases, its pipeline run, its log and the final checklist update live.
 - **Health:** the last runs from `run_log` and the rows held in quarantine, by data test.
+
+Both pages show an **alert bar** at the top when something needs attention: red for critical, amber for a
+warning, blue while a run is going. The engineering page also shows a green bar when all is clear.
 
 **4. Run the tests**
 
 ```bash
-pytest                            # 146 tests, no network needed; one test uses data/raw and skips without it
+pytest                            # 201 tests, no network needed; one test uses data/raw and skips without it
 ```
 
 **Troubleshooting**
@@ -192,6 +200,48 @@ python run_pipeline.py && python -m src.quality.idempotency     # note the numbe
 python run_pipeline.py && python -m src.quality.idempotency     # same numbers
 ```
 
+`--sources worldbank,hapi_ipc` downloads only the listed sources (from `wfp`, `rtp_fx`, `worldbank`, `hapi_ipc`)
+and uses the raw files already on disk for the others.
+
+### Alerts
+
+After every run (success or failure) the pipeline evaluates the warehouse and writes `logs/alerts.json`, logs each
+alert, and shows them on the dashboard. Run `python -m src.quality.alerts` to see them in the terminal.
+
+| Level | When |
+| --- | --- |
+| critical | the last run failed (with the stage and error), or a *stop* test failed so nothing was loaded |
+| warning | a quarantine or warn count grew since the previous run of the same kind (full vs incremental); no successful run yet; the last success is over 8 days old (the schedule is weekly); the newest food price is over 6 months old |
+| info | a known, unchanged issue (for example T15: rows already in quarantine last time) |
+
+Known issues stay *info* so that a real change stands out. Every data test result of every run is kept in the
+`data_test_result` table. To get critical and warning alerts in a chat, set `ALERT_WEBHOOK_URL` in `.env` to a
+Slack or Discord incoming-webhook URL; a webhook that cannot be reached is logged and never fails the run.
+
+### Failure drills
+
+A drill breaks the pipeline on purpose and checks that every safeguard works. It runs the real
+`run_pipeline.py` on a **sandbox copy** of your raw files in `data/drills/<drill>/` (through the
+`PIPELINE_DATA_DIR` and `PIPELINE_LOGS_DIR` variables): your warehouse, watermarks, logs and alerts are never
+touched, and no network is needed. Each drill prepares the sandbox, makes two healthy runs, plants the fault,
+runs again and verifies the result.
+
+| Drill | Fault | The pipeline must |
+| --- | --- | --- |
+| `source_down` | the World Bank API address points at a closed port | retry with backoff (1, 2, 4, 8 s), fail the extract stage, change nothing, raise a critical alert |
+| `bad_rows` | a new WFP file with a price 1,000x too high, a missing price, a negative price, an unknown unit and an unknown market | quarantine each row with the right test and reason, keep rows in = passed + quarantined, finish the run, raise a warning |
+| `volume_drop` | a new WFP file with half the rows | stop at the tests stage (T7), load nothing, raise a critical alert |
+| `schema_change` | a new WFP file with `price` renamed to `value` | stop at staging with "the source changed its format", load nothing, raise a critical alert |
+
+```bash
+python -m src.quality.drills --list          # describe them
+python -m src.quality.drills --all           # run all four (about a minute); exit code 1 if a safeguard failed
+python -m src.quality.drills bad_rows        # one drill
+```
+
+Or use the **Failure drills** tab. Without your own raw files, drills use the small CI data set. CI runs all
+four on every push.
+
 ### Scheduled run (GitHub Actions)
 
 `.github/workflows/daily.yml` runs `python run_pipeline.py` (incremental) every Monday at 04:17 UTC, and on demand
@@ -217,7 +267,8 @@ is enough: the sources update monthly at most. To stop the schedule, use **Disab
 - **End-to-end run** on a small hand-made raw data set (`python scripts/ci_fixture_data.py`): the real command
   `python run_pipeline.py --full --skip-extract`, then a second run that must leave every table unchanged, then
   `python scripts/ci_fixture_data.py --check` (basket index, quarantine and fact counts as designed) and
-  `python scripts/ci_dashboard_check.py` (both dashboard pages and every callback on the new warehouse).
+  `python scripts/ci_dashboard_check.py` (both dashboard pages and every callback on the new warehouse), and
+  finally `python -m src.quality.drills --all` (the four failure drills above).
 
 Results show as a check on each commit and pull request (Actions tab for details, with a run summary). To run the
 same end-to-end job locally, use a **fresh clone** (the data script refuses to touch an existing `data/raw/`):

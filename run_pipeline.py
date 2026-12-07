@@ -4,6 +4,7 @@ Usage:
     python run_pipeline.py            incremental run (watermarks + overlap windows)
     python run_pipeline.py --full     full extraction of every source
     python run_pipeline.py --skip-extract   no download: rerun the other stages on the raw files on disk
+    python run_pipeline.py --sources worldbank   download only these sources (comma-separated)
 
 Stages, in order; the run stops at the first one that fails and exits with status 1:
     1 extract    src/extract/*: every source runs even if an earlier one failed (raw files already saved
@@ -32,7 +33,7 @@ from pathlib import Path
 from src.extract import common, hapi_ipc, rtp_fx, watermark, wfp, worldbank
 from src.load import load
 from src.load.run_log import RunTracker, error_text
-from src.quality import tests
+from src.quality import alerts, tests
 from src.transform import marts, staging
 
 log = logging.getLogger("pipeline")
@@ -108,7 +109,9 @@ def run_tests(run_id: str) -> dict:
     """Stage 3: data tests on the staging tables; quarantine written, valid_wfp / valid_ipc built."""
     con = load.connect()
     try:
-        return tests.run_all(con, run_id)
+        checked = tests.run_all(con, run_id)
+        tests.save_results(con, run_id, checked["results"])     # kept also when a stop test ends the run
+        return checked
     finally:
         con.close()
 
@@ -162,13 +165,14 @@ class StageFailed(RuntimeError):
 
 
 def run_stages(tracker: RunTracker, run_id: str, full: bool, totals: dict[str, int],
-               skip_extract: bool = False) -> None:
+               skip_extract: bool = False, sources: list[str] | None = None) -> None:
     """Run stages 1-6 in order, each recorded in run_stage. Raises at the first stage that fails.
 
     Fills `totals` with the run_log counts as they become known (rows_extracted, rows_loaded,
     rows_quarantined), so a failed run still records what it got through.
     skip_extract: stage 1 downloads nothing and the run uses the raw files already listed in the manifest
     (offline demos, the CI end-to-end run). The extract stage is still recorded, with 0 rows.
+    sources: extract only these sources; the others keep their raw files from earlier runs (None = all).
     """
 
     with tracker.stage("extract") as st:
@@ -179,7 +183,7 @@ def run_stages(tracker: RunTracker, run_id: str, full: bool, totals: dict[str, i
             if not common.MANIFEST.exists():
                 raise StageFailed("--skip-extract but there is no raw data yet: run without it first")
         else:
-            results = run_extract(full=full)
+            results = run_extract(full=full, sources=sources)
             log.info("\n%s", summarise(results))
             totals["rows_extracted"] = st.rows = sum(r["records"] for r in results.values())
             st.detail = ", ".join(f"{s} {r['records'] if r['status'] == 'ok' else 'failed'}"
@@ -240,7 +244,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--full", action="store_true", help="full extraction instead of incremental")
     parser.add_argument("--skip-extract", action="store_true",
                         help="download nothing; run the other stages on the raw files already on disk")
+    parser.add_argument("--sources", type=lambda s: [x.strip() for x in s.split(",") if x.strip()],
+                        help=f"extract only these sources (comma-separated, from {','.join(SOURCES)}); "
+                             "the others keep their raw files from earlier runs")
     args = parser.parse_args(argv)
+    unknown = sorted(set(args.sources or []) - set(SOURCES))
+    if unknown:
+        parser.error(f"unknown source(s) {unknown}; choose from {SOURCES}")
     log_path = setup_logging()
     run_id = log_path.stem.removeprefix("pipeline_")     # same id as the log file, run_log and run_stage
     shown = log_path.relative_to(common.ROOT) if log_path.is_relative_to(common.ROOT) else log_path
@@ -251,19 +261,22 @@ def main(argv: list[str] | None = None) -> int:
     tracker.start()
     totals: dict[str, int] = {}
     try:
-        run_stages(tracker, run_id, args.full, totals, args.skip_extract)
+        run_stages(tracker, run_id, args.full, totals, args.skip_extract, args.sources)
     except (StageFailed, load.FactCheckFailed) as exc:
         log.error("run failed: %s", exc)
         tracker.finish("failed", **totals, error=error_text(exc))
+        alerts.after_run(run_id)
         return 1
     except BaseException as exc:      # also Ctrl+C: the run must not stay 'running' in run_log
         log.exception("run failed")
         tracker.finish("failed", **totals, error=error_text(exc))
+        alerts.after_run(run_id)
         if not isinstance(exc, Exception):
             raise
         return 1
     tracker.finish("success", **totals)
     log.info("pipeline done: %s", ", ".join(f"{k} {v}" for k, v in totals.items()))
+    alerts.after_run(run_id)
     return 0
 
 

@@ -18,7 +18,7 @@
 -- Idempotent loading: dimensions and mart_* are rebuilt each run (except dim_ipc_analysis, which is
 -- upserted because IPC is extracted incrementally); facts are upserted on their primary keys, writing
 -- only new or changed rows, and quarantine uses INSERT OR REPLACE, so a second run changes nothing.
--- run_log and run_stage are the only tables that grow by design (one row per run / per stage of a run).
+-- run_log, run_stage and data_test_result are the only tables that grow by design (rows per run).
 --
 -- Staging tables (stg_*) are created by src/transform/stg_*.py, not here.
 
@@ -215,4 +215,18 @@ CREATE TABLE IF NOT EXISTS run_stage (
     rows        BIGINT,                           -- the stage's main count (records extracted, rows staged...)
     detail      VARCHAR,                          -- one-line summary, or the error when failed
     PRIMARY KEY (run_id, stage)
+);
+
+-- One row per data test per run, written by the tests stage (src/quality/tests.py: save_results), also when a
+-- stop test ends the run. Grows by one set of rows per run, like run_log. Read by the alerts (a warning or
+-- quarantine count that grew since the previous run) and by the Health tab.
+CREATE TABLE IF NOT EXISTS data_test_result (
+    run_id      VARCHAR NOT NULL,                 -- run_log.run_id
+    test_id     VARCHAR NOT NULL,                 -- T1 ... T15
+    severity    VARCHAR NOT NULL CHECK (severity IN ('stop', 'quarantine', 'warn')),
+    table_name  VARCHAR,
+    failed      INTEGER NOT NULL CHECK (failed >= 0),
+    passed      BOOLEAN NOT NULL,
+    detail      VARCHAR,
+    PRIMARY KEY (run_id, test_id, severity)       -- T15 has a quarantine half and a stop half
 );

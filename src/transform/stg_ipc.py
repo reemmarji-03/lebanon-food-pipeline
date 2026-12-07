@@ -40,6 +40,8 @@ def transform(rows: list[dict], seeds_dir=None) -> pd.DataFrame:
     cols = ["location_code", "admin1_code", "admin2_code", "admin2_name", "admin_level", "resource_hdx_id",
             "ipc_phase", "ipc_type", "population_in_phase", "population_fraction_in_phase",
             "reference_period_start", "reference_period_end"]
+    if rows:                    # reindex below would silently turn a renamed field into empty values
+        raw.require_columns(set().union(*(r.keys() for r in rows)), cols, "HAPI IPC")
     df = pd.DataFrame(rows).reindex(columns=cols)
     df["admin_level"] = pd.to_numeric(df["admin_level"], errors="coerce").astype("Int64")
     national = df["admin_level"] == 0
